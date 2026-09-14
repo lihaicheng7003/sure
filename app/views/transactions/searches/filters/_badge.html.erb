@@ -29,8 +29,8 @@
   <% elsif param_key == "types" %>
     <div class="flex items-center gap-2 px-1">
       <div class="w-1 h-3 rounded-full <%= case param_value.downcase
-                                          when "income" then "bg-success"
-                                          when "expense" then "bg-destructive"
+                                          when "income" then "bg-money-positive"
+                                          when "expense" then "bg-money-negative"
                                           when "transfer" then "bg-blue-500"
                                           end %>"></div>
       <p><%= t(".#{param_value.downcase}") %></p>

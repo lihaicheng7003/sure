@@ -54,7 +54,7 @@
         <p class="text-sm text-primary capitalize truncate"><%= I18n.l(data[:month], format: :month_year) %></p>
         <p class="flex flex-wrap items-baseline gap-x-2">
           <span class="font-medium text-lg tabular-nums text-primary privacy-sensitive whitespace-nowrap"><%= format_money data[:current_total] %></span>
-          <span class="text-sm tabular-nums privacy-sensitive whitespace-nowrap <%= data[:delta].negative? ? "text-success" : (data[:delta].zero? ? "text-secondary" : "text-destructive") %>">
+          <span class="text-sm tabular-nums privacy-sensitive whitespace-nowrap <%= data[:delta].negative? ? "text-money-positive" : (data[:delta].zero? ? "text-secondary" : "text-money-negative") %>">
             <%= format_money data[:delta] %>
           </span>
         </p>

@@ -219,7 +219,7 @@
               <p class="text-sm text-primary"><%= change.recurring_transaction.display_name %></p>
               <p class="text-xs text-secondary"><%= l(change.effective_on, format: :long) %></p>
             </div>
-            <p class="text-sm privacy-sensitive <%= change.new_amount > change.previous_amount ? "text-warning" : "text-success" %>">
+            <p class="text-sm privacy-sensitive <%= change.new_amount > change.previous_amount ? "text-money-negative" : "text-money-positive" %>">
               <%= t(".subscription_price_change_line",
                     from: format_money(change.previous_amount_money),
                     to: format_money(change.new_amount_money),

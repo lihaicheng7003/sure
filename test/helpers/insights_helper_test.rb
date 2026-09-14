@@ -1,11 +1,11 @@
 require "test_helper"
 
 class InsightsHelperTest < ActionView::TestCase
-  test "positive types render success regardless of priority" do
+  test "positive types use positive money color regardless of priority" do
     insight = build_insight("net_worth_milestone", priority: "high", metadata: { "milestone" => 500_000 })
 
     assert_equal :positive, insight_sentiment(insight)
-    assert_equal "success", insight_icon_color(insight)
+    assert_equal "money_positive", insight_icon_color(insight)
   end
 
   test "savings rate improvement is positive even at high priority" do
@@ -16,10 +16,10 @@ class InsightsHelperTest < ActionView::TestCase
     )
 
     assert_equal :positive, insight_sentiment(insight)
-    assert_equal "success", insight_icon_color(insight)
+    assert_equal "money_positive", insight_icon_color(insight)
   end
 
-  test "savings rate drop warns without going red" do
+  test "savings rate drop keeps warning semantics" do
     insight = build_insight(
       "savings_rate_change",
       priority: "high",
@@ -38,11 +38,12 @@ class InsightsHelperTest < ActionView::TestCase
     assert_equal :positive, insight_sentiment(below)
   end
 
-  test "only a projected-negative balance renders destructive" do
+  test "only a projected-negative balance uses negative money color" do
     negative = build_insight("cash_flow_warning", priority: "high", metadata: { "negative" => true })
     low = build_insight("cash_flow_warning", priority: "medium", metadata: { "negative" => false })
 
-    assert_equal "destructive", insight_icon_color(negative)
+    assert_equal "money_negative", insight_icon_color(negative)
+    assert_equal "text-money-negative", insight_figure_color_class(negative)
     assert_equal "warning", insight_icon_color(low)
   end
 

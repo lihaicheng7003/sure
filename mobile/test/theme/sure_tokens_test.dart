@@ -45,6 +45,14 @@ void main() {
         SureTokens.dark.destructive.value,
         _resolveColor(tokens, 'color.destructive', dark: true),
       );
+      expect(
+        SureTokens.light.moneyPositive.value,
+        _resolveColor(tokens, 'color.money-positive', dark: false),
+      );
+      expect(
+        SureTokens.dark.moneyNegative.value,
+        _resolveColor(tokens, 'color.money-negative', dark: true),
+      );
     },
   );
 

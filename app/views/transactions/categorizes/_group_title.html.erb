@@ -2,9 +2,9 @@
   <div class="flex items-center gap-2">
     <h2 class="text-lg font-semibold text-primary"><%= display_name %></h2>
     <% if transaction_type == "income" %>
-      <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-success/10 text-success"><%= t("transactions.categorizes.show.type_income") %></span>
+      <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-money-positive/10 text-money-positive"><%= t("transactions.categorizes.show.type_income") %></span>
     <% elsif transaction_type == "expense" %>
-      <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-destructive/10 text-destructive"><%= t("transactions.categorizes.show.type_expense") %></span>
+      <span class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-money-negative/10 text-money-negative"><%= t("transactions.categorizes.show.type_expense") %></span>
     <% end %>
   </div>
 <% end %>

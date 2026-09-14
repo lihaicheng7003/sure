@@ -212,7 +212,7 @@
             transaction.transfer? && view_ctx == "global" ? "+/- #{format_money(entry.amount_money.abs)}" : format_money(-entry.amount_money),
             class: [
               "privacy-sensitive",
-              entry.amount.negative? ? "text-success" : "text-destructive"
+              entry.amount.negative? ? "text-money-positive" : "text-money-negative"
             ] %>
       </div>
     </div>

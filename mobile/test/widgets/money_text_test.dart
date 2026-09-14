@@ -34,13 +34,13 @@ void main() {
   }
 
   group('SureMoney.color resolves design-system tokens', () {
-    testWidgets('light theme maps trends to success/destructive/subdued',
+    testWidgets('light theme maps trends to money-positive/money-negative/subdued',
         (tester) async {
       final context = await pumpContext(tester, SureTheme.light);
       expect(SureMoney.color(context, MoneyTrend.inflow),
-          SureTokens.light.success);
+          SureTokens.light.moneyPositive);
       expect(SureMoney.color(context, MoneyTrend.outflow),
-          SureTokens.light.destructive);
+          SureTokens.light.moneyNegative);
       expect(SureMoney.color(context, MoneyTrend.neutral),
           SureTokens.light.textSubdued);
     });
@@ -48,9 +48,9 @@ void main() {
     testWidgets('dark theme resolves the dark palette', (tester) async {
       final context = await pumpContext(tester, SureTheme.dark);
       expect(
-          SureMoney.color(context, MoneyTrend.inflow), SureTokens.dark.success);
+          SureMoney.color(context, MoneyTrend.inflow), SureTokens.dark.moneyPositive);
       expect(SureMoney.color(context, MoneyTrend.outflow),
-          SureTokens.dark.destructive);
+          SureTokens.dark.moneyNegative);
     });
   });
 
@@ -66,7 +66,7 @@ void main() {
       );
 
       final text = tester.widget<Text>(find.text('+\$10.00'));
-      expect(text.style?.color, SureTokens.light.success);
+      expect(text.style?.color, SureTokens.light.moneyPositive);
       expect(text.style?.fontFeatures,
           contains(const FontFeature.tabularFigures()));
     });

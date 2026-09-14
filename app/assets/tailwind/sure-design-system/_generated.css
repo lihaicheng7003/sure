@@ -11,9 +11,11 @@
   --font-weight-semibold: 600;
   --color-white: #ffffff;
   --color-black: #0B0B0B;
-  --color-success: var(--color-red-500);
+  --color-success: var(--color-green-700);
   --color-warning: var(--color-yellow-600);
-  --color-destructive: var(--color-green-700);
+  --color-destructive: var(--color-red-500);
+  --color-money-positive: var(--color-red-500);
+  --color-money-negative: var(--color-green-700);
   --color-info: var(--color-blue-600);
   --color-shadow: --alpha(var(--color-black) / 6%);
   --color-link: var(--color-blue-600);
@@ -29,7 +31,7 @@
   --color-container-inset-hover: var(--color-gray-100);
   --color-nav-indicator: var(--color-black);
   --color-toggle-track: var(--color-gray-300);
-  --color-destructive-subtle: var(--color-green-200);
+  --color-destructive-subtle: var(--color-red-200);
   --color-gray-25: #FAFAFA;
   --color-gray-50: #F7F7F7;
   --color-gray-100: #F0F0F0;
@@ -213,9 +215,11 @@
 
 @layer base {
   [data-theme="dark"] {
-    --color-success: var(--color-red-400);
+    --color-success: var(--color-green-400);
     --color-warning: var(--color-yellow-400);
-    --color-destructive: var(--color-green-400);
+    --color-destructive: var(--color-red-400);
+    --color-money-positive: var(--color-red-400);
+    --color-money-negative: var(--color-green-400);
     --color-info: var(--color-blue-500);
     --color-shadow: --alpha(var(--color-white) / 8%);
     --color-link: var(--color-blue-500);
@@ -231,7 +235,7 @@
     --color-container-inset-hover: var(--color-gray-700);
     --color-nav-indicator: var(--color-white);
     --color-toggle-track: var(--color-gray-700);
-    --color-destructive-subtle: var(--color-green-800);
+    --color-destructive-subtle: var(--color-red-800);
     --budget-unused-fill: var(--color-gray-500);
     --budget-unallocated-fill: var(--color-gray-700);
     --shadow-xs: 0px 1px 2px 0px --alpha(var(--color-white) / 8%);
@@ -387,10 +391,10 @@
 }
 
 @utility border-destructive {
-  @apply border-green-700;
+  @apply border-red-500;
 
   @variant theme-dark {
-    @apply border-green-400;
+    @apply border-red-400;
   }
 }
 
@@ -467,18 +471,18 @@
 }
 
 @utility button-bg-destructive {
-  @apply bg-green-600;
+  @apply bg-red-600;
 
   @variant theme-dark {
-    @apply bg-green-400;
+    @apply bg-red-400;
   }
 }
 
 @utility button-bg-destructive-hover {
-  @apply bg-green-700;
+  @apply bg-red-700;
 
   @variant theme-dark {
-    @apply bg-green-500;
+    @apply bg-red-500;
   }
 }
 

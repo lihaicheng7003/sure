@@ -18,7 +18,7 @@
       </div>
       <div class="flex justify-between text-xs">
         <span><%= t(".brokerage_cash") %></span>
-        <span class="<%= brokerage_cash.negative? ? "text-destructive" : "text-success" %>"><%= Money.new(brokerage_cash, account.currency).format %></span>
+        <span class="<%= brokerage_cash.negative? ? "text-money-negative" : "text-money-positive" %>"><%= Money.new(brokerage_cash, account.currency).format %></span>
       </div>
     </div>
   <% else %>

@@ -120,16 +120,23 @@ module InsightsHelper
     end
   end
 
-  # Sentiment picks the color; priority only orders the feed. The two are
-  # orthogonal — a big savings-rate improvement is high priority AND good news,
-  # and must not render red. Red is reserved for a projected-negative balance,
-  # matching the app's wider rule that even negative amounts aren't red.
+  # Sentiment picks a financial-direction color while priority only orders the
+  # feed. Money direction deliberately uses the mainland-China convention:
+  # positive is red and negative is green, independent of status colors.
   def insight_icon_color(insight)
     case insight_sentiment(insight)
-    when :positive then "success"
-    when :negative then "destructive"
+    when :positive then "money_positive"
+    when :negative then "money_negative"
     when :warning then "warning"
     else "default"
+    end
+  end
+
+  def insight_figure_color_class(insight)
+    case insight_sentiment(insight)
+    when :positive then "text-money-positive"
+    when :negative then "text-money-negative"
+    else "text-primary"
     end
   end
 
@@ -137,8 +144,8 @@ module InsightsHelper
   # 10% tint) — CSS variables so dark mode retunes automatically.
   def insight_icon_css_color(insight)
     case insight_sentiment(insight)
-    when :positive then "var(--color-success)"
-    when :negative then "var(--color-destructive)"
+    when :positive then "var(--color-money-positive)"
+    when :negative then "var(--color-money-negative)"
     when :warning then "var(--color-warning)"
     else "var(--color-gray-500)"
     end
@@ -159,8 +166,7 @@ module InsightsHelper
     when "cash_flow_warning"
       metadata["negative"] ? :negative : :warning
     when "budget_at_risk", "maintained_goal_depleted"
-      # Warning, not negative: the reserve is short, not overdrawn, and red is
-      # reserved here for money actually going the wrong side of zero.
+      # Warning, not negative: the reserve is short, not overdrawn.
       :warning
     else
       :neutral

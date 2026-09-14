@@ -26,12 +26,12 @@
       <%= t("bills.pay_period.before_next_paycheck") %>
     </p>
   <% else %>
-    <%= icon "arrow-down-circle", size: "sm", color: "success" %>
+    <%= icon "arrow-down-circle", size: "sm", color: "money_positive" %>
 
     <p class="text-xs font-medium text-secondary">
       <%= t("bills.pay_period.paycheck_on", date: l(period.starts_on, format: :short)) %>
       <span class="text-subdued">&middot;</span>
-      <span class="text-success privacy-sensitive">
+      <span class="text-money-positive privacy-sensitive">
         +<%= format_money(Money.new(period.income, currency)) %>
       </span>
     </p>

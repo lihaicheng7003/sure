@@ -19,6 +19,8 @@ const COLOR_TOKENS = [
   ["success", "color.success"],
   ["warning", "color.warning"],
   ["destructive", "color.destructive"],
+  ["moneyPositive", "color.money-positive"],
+  ["moneyNegative", "color.money-negative"],
   ["destructiveSubtle", "color.destructive-subtle"],
   ["info", "color.info"],
   ["link", "color.link"],

@@ -37,7 +37,7 @@ class DesignTokensPreview < ViewComponent::Preview
   def palette
     render_with_template(locals: {
       base_colors: collect_named_colors(%w[white black]),
-      semantic_colors: collect_named_colors(%w[success warning destructive shadow]),
+      semantic_colors: collect_named_colors(%w[success warning destructive money-positive money-negative shadow]),
       budget_colors: collect_budget,
       scales: collect_scales
     })

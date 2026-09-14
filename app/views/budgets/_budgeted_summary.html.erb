@@ -52,7 +52,7 @@
         <p class="text-secondary"><%= t(".spent", amount: format_money(budget.actual_spending_money)) %></p>
         <p class="font-medium">
           <% if budget.available_to_spend.negative? %>
-            <span class="text-destructive"><%= t(".over", amount: format_money(budget.available_to_spend_money.abs)) %></span>
+            <span class="text-money-negative"><%= t(".over", amount: format_money(budget.available_to_spend_money.abs)) %></span>
           <% else %>
             <span class="text-primary"><%= t(".left", amount: format_money(budget.available_to_spend_money)) %></span>
           <% end %>

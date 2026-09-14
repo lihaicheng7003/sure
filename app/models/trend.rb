@@ -28,9 +28,9 @@ class Trend
   def color
     case direction
     when "up"
-      favorable_direction.down? ? red_hex : green_hex
+      favorable_direction.down? ? money_negative_color : money_positive_color
     when "down"
-      favorable_direction.down? ? green_hex : red_hex
+      favorable_direction.down? ? money_positive_color : money_negative_color
     else
       gray_hex
     end
@@ -83,12 +83,12 @@ class Trend
   end
 
   private
-    def red_hex
-      "var(--color-destructive)"
+    def money_negative_color
+      "var(--color-money-negative)"
     end
 
-    def green_hex
-      "var(--color-success)"
+    def money_positive_color
+      "var(--color-money-positive)"
     end
 
     def gray_hex

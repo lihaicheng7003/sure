@@ -7,7 +7,7 @@ import 'package:flutter/painting.dart';
 class SureTokens {
   const SureTokens._();
 
-  static const String version = '3.0.0';
+  static const String version = '3.1.0';
   static const String fontSans = 'Geist';
   static const String fontMono = 'Geist Mono';
 
@@ -34,10 +34,12 @@ class SureTokens {
     containerHover: Color(0xFFF7F7F7),
     containerInset: Color(0xFFF7F7F7),
     containerInsetHover: Color(0xFFF0F0F0),
-    success: Color(0xFFF13636),
+    success: Color(0xFF078C52),
     warning: Color(0xFFDC6803),
-    destructive: Color(0xFF078C52),
-    destructiveSubtle: Color(0xFFA6F4C5),
+    destructive: Color(0xFFF13636),
+    moneyPositive: Color(0xFFF13636),
+    moneyNegative: Color(0xFF078C52),
+    destructiveSubtle: Color(0xFFFEB9B3),
     info: Color(0xFF1570EF),
     link: Color(0xFF1570EF),
     shadow: Color(0x0F0B0B0B),
@@ -52,8 +54,8 @@ class SureTokens {
     borderSubdued: Color(0x0D0B0B0B),
     buttonPrimary: Color(0xFF171717),
     buttonPrimaryHover: Color(0xFF242424),
-    buttonDestructive: Color(0xFF10A861),
-    buttonDestructiveHover: Color(0xFF078C52),
+    buttonDestructive: Color(0xFFEC2222),
+    buttonDestructiveHover: Color(0xFFC91313),
     shadowXs: [BoxShadow(color: Color(0x0F0B0B0B), offset: Offset(0.0, 1.0), blurRadius: 2.0, spreadRadius: 0.0)],
     shadowSm: [BoxShadow(color: Color(0x0F0B0B0B), offset: Offset(0.0, 1.0), blurRadius: 6.0, spreadRadius: 0.0)],
     shadowMd: [BoxShadow(color: Color(0x0F0B0B0B), offset: Offset(0.0, 4.0), blurRadius: 8.0, spreadRadius: -2.0)],
@@ -70,10 +72,12 @@ class SureTokens {
     containerHover: Color(0xFF242424),
     containerInset: Color(0xFF242424),
     containerInsetHover: Color(0xFF363636),
-    success: Color(0xFFED4E4E),
+    success: Color(0xFF32D583),
     warning: Color(0xFFFDB022),
-    destructive: Color(0xFF32D583),
-    destructiveSubtle: Color(0xFF05603A),
+    destructive: Color(0xFFED4E4E),
+    moneyPositive: Color(0xFFED4E4E),
+    moneyNegative: Color(0xFF32D583),
+    destructiveSubtle: Color(0xFFA40E0E),
     info: Color(0xFF2E90FA),
     link: Color(0xFF2E90FA),
     shadow: Color(0x14FFFFFF),
@@ -88,8 +92,8 @@ class SureTokens {
     borderSubdued: Color(0x1AFFFFFF),
     buttonPrimary: Color(0xFFFFFFFF),
     buttonPrimaryHover: Color(0xFFF7F7F7),
-    buttonDestructive: Color(0xFF32D583),
-    buttonDestructiveHover: Color(0xFF12B76A),
+    buttonDestructive: Color(0xFFED4E4E),
+    buttonDestructiveHover: Color(0xFFF13636),
     shadowXs: [BoxShadow(color: Color(0x14FFFFFF), offset: Offset(0.0, 1.0), blurRadius: 2.0, spreadRadius: 0.0)],
     shadowSm: [BoxShadow(color: Color(0x14FFFFFF), offset: Offset(0.0, 1.0), blurRadius: 6.0, spreadRadius: 0.0)],
     shadowMd: [BoxShadow(color: Color(0x14FFFFFF), offset: Offset(0.0, 4.0), blurRadius: 8.0, spreadRadius: -2.0)],
@@ -111,6 +115,8 @@ class SureTokenPalette {
     required this.success,
     required this.warning,
     required this.destructive,
+    required this.moneyPositive,
+    required this.moneyNegative,
     required this.destructiveSubtle,
     required this.info,
     required this.link,
@@ -146,6 +152,8 @@ class SureTokenPalette {
   final Color success;
   final Color warning;
   final Color destructive;
+  final Color moneyPositive;
+  final Color moneyNegative;
   final Color destructiveSubtle;
   final Color info;
   final Color link;

@@ -140,7 +140,7 @@
         <% changes.each do |change| %>
           <div class="flex items-center justify-between gap-3 px-3 py-2">
             <p class="text-sm text-primary"><%= l(change.effective_on, format: :long) %></p>
-            <p class="text-sm privacy-sensitive <%= change.new_amount > change.previous_amount ? "text-warning" : "text-success" %>">
+            <p class="text-sm privacy-sensitive <%= change.new_amount > change.previous_amount ? "text-money-negative" : "text-money-positive" %>">
               <%= t("bills.detail.price_change_line",
                     from: format_money(change.previous_amount_money),
                     to: format_money(change.new_amount_money)) %>

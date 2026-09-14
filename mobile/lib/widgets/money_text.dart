@@ -3,14 +3,13 @@ import 'package:flutter/material.dart';
 import '../theme/sure_colors.dart';
 
 /// Directional meaning of a monetary value, used to pick its semantic color.
-/// This mirrors the app's existing in/out coloring (money in is positive, money
-/// out is negative) but routes it through Sure design-system tokens instead of
-/// raw [Colors.green]/[Colors.red].
+/// Money colors are deliberately separate from success/error status colors:
+/// positive money direction is red and negative money direction is green.
 enum MoneyTrend {
-  /// Money coming in (positive change, income, a gain). Uses `success`.
+  /// Money coming in (positive change, income, a gain). Uses `moneyPositive`.
   inflow,
 
-  /// Money going out (negative change, expense, a loss). Uses `destructive`.
+  /// Money going out (negative change, expense, a loss). Uses `moneyNegative`.
   outflow,
 
   /// No directional meaning / unknown amount. Uses `textSubdued`.
@@ -37,9 +36,9 @@ class SureMoney {
     final palette = SureColors.of(context).palette;
     switch (trend) {
       case MoneyTrend.inflow:
-        return palette.success;
+        return palette.moneyPositive;
       case MoneyTrend.outflow:
-        return palette.destructive;
+        return palette.moneyNegative;
       case MoneyTrend.neutral:
         return palette.textSubdued;
     }

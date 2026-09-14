@@ -7,11 +7,11 @@
   segment_class = {
     due: "bg-inverse",
     reserved: "bg-subdued",
-    safe: "bg-success",
+    safe: "bg-money-positive",
     covered: "bg-subdued",
-    short: "bg-destructive"
+    short: "bg-money-negative"
   }
-  safe_tone = period.short? ? "text-destructive" : "text-primary"
+  safe_tone = period.short? ? "text-money-negative" : "text-money-positive"
   safe_amount = format_money(Money.new(period.short? ? period.shortfall : period.remaining, currency))
   safe_label = period.short? ? t("bills.paycheck.short_after_bills") : t("bills.paycheck.safe_after_bills")
 %>
@@ -19,7 +19,7 @@
 <section class="flex gap-3 px-4 sm:px-5">
   <div class="shrink-0 flex flex-col items-center py-4 <%= "border-t border-transparent" unless first %>" aria-hidden="true">
     <span class="h-7 flex items-center">
-      <span class="w-1.5 h-1.5 rounded-full <%= period.short? ? "bg-destructive" : "bg-subdued" %>"></span>
+      <span class="w-1.5 h-1.5 rounded-full <%= period.short? ? "bg-money-negative" : "bg-subdued" %>"></span>
     </span>
     <% unless last %>
       <span class="flex-1 w-px bg-subdued opacity-40"></span>

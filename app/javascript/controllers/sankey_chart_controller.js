@@ -31,8 +31,10 @@ export default class extends Controller {
   static ZOOM_TRANSITION_MS = 220;
   static DEFAULT_COLOR = "var(--color-gray-400)";
   static CSS_VAR_MAP = {
-    "var(--color-success)": "#EC2222",
-    "var(--color-destructive)": "#10A861",
+    "var(--color-success)": "#10A861",
+    "var(--color-destructive)": "#EC2222",
+    "var(--color-money-positive)": "#EC2222",
+    "var(--color-money-negative)": "#10A861",
     "var(--color-gray-400)": "#9E9E9E",
     "var(--color-gray-500)": "#737373",
   };

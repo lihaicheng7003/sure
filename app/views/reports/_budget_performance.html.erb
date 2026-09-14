@@ -78,12 +78,12 @@
             <div>
               <% if budget_item[:remaining] >= 0 %>
                 <span class="text-subdued"><%= t("reports.budget_performance.remaining") %>:</span>
-                <span class="font-medium text-success privacy-sensitive">
+                <span class="font-medium text-money-positive privacy-sensitive">
                   <%= Money.new(budget_item[:remaining], Current.family.currency).format %>
                 </span>
               <% else %>
                 <span class="text-subdued"><%= t("reports.budget_performance.over_by") %>:</span>
-                <span class="font-medium text-destructive privacy-sensitive">
+                <span class="font-medium text-money-negative privacy-sensitive">
                   <%= Money.new(budget_item[:remaining].abs, Current.family.currency).format %>
                 </span>
               <% end %>
