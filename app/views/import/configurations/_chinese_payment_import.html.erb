@@ -1,0 +1,11 @@
+<%# locals: (import:) %>
+
+<%= render DS::Alert.new(
+  title: t(".title", source: t("imports.type_labels.#{import.type.underscore}")),
+  message: t(".description"),
+  variant: :info
+) %>
+
+<%= styled_form_with model: import, url: import_configuration_path(import), scope: :import, method: :patch, class: "space-y-4" do |form| %>
+  <%= form.submit t(".apply_configuration"), disabled: import.complete? %>
+<% end %>

@@ -1371,7 +1371,7 @@ Read and analysis:
 - `get_tags` / `get_categories` - Tag and category listings with pagination
 
 Write:
-- `update_transaction`, `update_budget`, `create_goal`
+- `create_transaction`, `update_transaction`, `update_budget`, `create_goal`
 - `create_tag` / `update_tag`, `create_category` / `update_category`
 
 Documents:

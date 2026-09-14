@@ -84,21 +84,22 @@ class Import::Preflight
       upload_attributes = sure_import_upload_attributes
       return missing_sure_content_response unless upload_attributes
 
-      content, filename, content_type = upload_attributes
+      content, filename, content_type, byte_size = upload_attributes
       Response.new(
         status: :ok,
         payload: {
-          data: sure_import_preflight_payload(content, filename, content_type)
+          data: sure_import_preflight_payload(content, filename, content_type, byte_size)
         }
       )
     end
 
     def csv_import_response(type)
-      upload_attributes = csv_upload_attributes
+      import = family.imports.build(import_config_params.merge(type: type))
+      upload_attributes = csv_upload_attributes(import)
       return missing_csv_content_response unless upload_attributes
 
-      content, filename, content_type = upload_attributes
-      import = family.imports.build(import_config_params.merge(type: type, raw_file_str: content))
+      content, filename, content_type, byte_size = upload_attributes
+      import.raw_file_str = content
       import.account = preflight_account if params[:account_id].present?
       apply_import_defaults(import)
 
@@ -113,7 +114,7 @@ class Import::Preflight
               type: type,
               filename: filename,
               content_type: content_type,
-              content: content,
+              byte_size: byte_size,
               parsed_rows_count: 0,
               csv_headers: [],
               missing_required_headers: [],
@@ -124,7 +125,7 @@ class Import::Preflight
         )
       end
 
-      csv_content = csv_content_for(import, content)
+      csv_content = import.csv_content_for_parsing(content)
       csv = Import.parse_csv_str(csv_content, col_sep: import.col_sep)
       parsed_rows_count = csv.length
       csv_headers = Array(csv.headers).compact
@@ -156,7 +157,7 @@ class Import::Preflight
             type: type,
             filename: filename,
             content_type: content_type,
-            content: content,
+            byte_size: byte_size,
             parsed_rows_count: parsed_rows_count,
             csv_headers: csv_headers,
             missing_required_headers: missing_required_headers,
@@ -177,29 +178,32 @@ class Import::Preflight
       family.accounts.find(params[:account_id])
     end
 
-    def csv_upload_attributes
+    def csv_upload_attributes(import)
       if params[:file].present?
-        csv_file_upload_attributes(params[:file])
+        csv_file_upload_attributes(params[:file], import)
       elsif params[:raw_file_content].present?
         csv_raw_content_attributes(params[:raw_file_content].to_s)
       end
     end
 
-    def csv_file_upload_attributes(file)
+    def csv_file_upload_attributes(file, import)
       raise_response csv_file_too_large_response if file.size > Import.max_csv_size
-      raise_response invalid_csv_file_type_response unless Import::ALLOWED_CSV_MIME_TYPES.include?(file.content_type)
+      raise_response invalid_csv_file_type_response unless import.upload_file_type_allowed?(file)
 
       [
-        file.read,
+        import.normalized_upload_content(file),
         file.original_filename.presence || "import.csv",
-        file.content_type.presence || "text/csv"
+        file.content_type.presence || "text/csv",
+        file.size
       ]
+    rescue Import::InvalidUploadedFileError
+      raise_response invalid_payment_bill_response
     end
 
     def csv_raw_content_attributes(content)
       raise_response csv_content_too_large_response if content.bytesize > Import.max_csv_size
 
-      [ content, "import.csv", "text/csv" ]
+      [ content, "import.csv", "text/csv", content.bytesize ]
     end
 
     def sure_import_upload_attributes
@@ -221,17 +225,18 @@ class Import::Preflight
       [
         file.read,
         file.original_filename.presence || "sure-import.ndjson",
-        file.content_type.presence || "application/x-ndjson"
+        file.content_type.presence || "application/x-ndjson",
+        file.size
       ]
     end
 
     def sure_import_raw_content_attributes(content)
       raise_response sure_content_too_large_response if content.bytesize > SureImport.max_ndjson_size
 
-      [ content, "sure-import.ndjson", "application/x-ndjson" ]
+      [ content, "sure-import.ndjson", "application/x-ndjson", content.bytesize ]
     end
 
-    def sure_import_preflight_payload(content, filename, content_type)
+    def sure_import_preflight_payload(content, filename, content_type, byte_size)
       result = SureImport::Preflight.new(
         family: family,
         content: content
@@ -248,25 +253,19 @@ class Import::Preflight
       {
         type: "SureImport",
         valid: result.valid?,
-        content: content_payload(filename, content_type, content),
+        content: content_payload(filename, content_type, byte_size),
         stats: stats,
         errors: result.errors,
         warnings: warnings
       }
     end
 
-    def content_payload(filename, content_type, content)
+    def content_payload(filename, content_type, byte_size)
       {
         filename: filename,
         content_type: content_type,
-        byte_size: content.bytesize
+        byte_size: byte_size
       }
-    end
-
-    def csv_content_for(import, content)
-      return content unless import.rows_to_skip.to_i.positive?
-
-      content.lines.drop(import.rows_to_skip.to_i).join
     end
 
     def apply_import_defaults(import)
@@ -281,11 +280,11 @@ class Import::Preflight
       import.errors.full_messages.map { |message| { code: "validation_failed", message: message } }
     end
 
-    def csv_preflight_payload(import:, type:, filename:, content_type:, content:, parsed_rows_count:, csv_headers:, missing_required_headers:, errors:, warnings:)
+    def csv_preflight_payload(import:, type:, filename:, content_type:, byte_size:, parsed_rows_count:, csv_headers:, missing_required_headers:, errors:, warnings:)
       {
         type: type,
         valid: errors.empty?,
-        content: content_payload(filename, content_type, content),
+        content: content_payload(filename, content_type, byte_size),
         stats: {
           rows_count: parsed_rows_count
         },
@@ -298,16 +297,14 @@ class Import::Preflight
     end
 
     def required_header_labels(import)
-      import.required_column_keys.filter_map do |key|
-        import.respond_to?("#{key}_col_label") ? import.public_send("#{key}_col_label").presence || key.to_s : key.to_s
-      end
+      import.required_csv_header_groups.map(&:first)
     end
 
     def missing_required_headers(import, headers)
       normalized_headers = Array(headers).compact.to_h { |header| [ normalized_header(header), header ] }
 
-      required_header_labels(import).reject do |header|
-        normalized_headers.key?(normalized_header(header))
+      import.required_csv_header_groups.filter_map do |aliases|
+        aliases.first unless aliases.any? { |header| normalized_headers.key?(normalized_header(header)) }
       end
     end
 
@@ -320,7 +317,17 @@ class Import::Preflight
         status: :unprocessable_entity,
         payload: {
           error: "missing_content",
-          message: "Provide a CSV file or raw_file_content."
+          message: "Provide a CSV file, a WeChat Pay XLSX file, or raw_file_content."
+        }
+      )
+    end
+
+    def invalid_payment_bill_response
+      Response.new(
+        status: :unprocessable_entity,
+        payload: {
+          error: "invalid_file",
+          message: "The uploaded payment bill could not be read."
         }
       )
     end
@@ -360,7 +367,7 @@ class Import::Preflight
         status: :unprocessable_entity,
         payload: {
           error: "invalid_file_type",
-          message: "Invalid file type. Please upload a CSV file."
+          message: "Invalid file type. Please upload a CSV file, or an XLSX file for WeChat Pay imports."
         }
       )
     end

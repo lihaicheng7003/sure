@@ -177,6 +177,50 @@ class AssistantTest < ActiveSupport::TestCase
     end
   end
 
+  test "returns a local receipt when writes succeed but the provider summary fails" do
+    @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
+    Assistant::Function::CreateTransaction.any_instance.stubs(:call).returns(
+      success: true,
+      duplicate: false,
+      transaction: {
+        id: SecureRandom.uuid,
+        name: "Dinner",
+        amount_formatted: "$42.50",
+        account: { id: @chat.user.family.accounts.first.id, name: "Checking" }
+      }
+    )
+
+    tool_response = provider_response_chunk(
+      id: "write-1",
+      model: "gpt-4.1",
+      messages: [],
+      function_requests: [
+        provider_function_request(
+          id: "write-1",
+          call_id: "call-write-1",
+          function_name: "create_transaction",
+          function_args: "{}"
+        )
+      ]
+    )
+    provider_failure = StandardError.new("upstream rejected final summary")
+
+    @provider.expects(:chat_response).twice.returns(
+      provider_success_response(tool_response.data),
+      provider_error_response(provider_failure)
+    )
+    @chat.expects(:add_error).never
+
+    pending = @chat.messages.where(type: "AssistantMessage", status: "pending").order(:created_at).last
+    @assistant.respond_to(@message, assistant_message: pending)
+
+    response = @chat.messages.where(type: "AssistantMessage").order(:created_at).last
+    assert_equal "complete", response.status
+    assert_includes response.content, "Dinner"
+    assert_includes response.content, "do not retry"
+    assert_equal 1, response.tool_calls.size
+  end
+
   test "responds after multiple rounds of tool calls" do
     @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
     @provider.stubs(:supports_responses_endpoint?).returns(false)

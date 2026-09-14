@@ -5,7 +5,9 @@
 <%= content_for :previous_path, imports_path %>
 
 <% if @import.is_a?(SureImport) %>
-  <div class="space-y-4" data-controller="drag-and-drop-import">
+  <div class="space-y-4"
+       data-controller="drag-and-drop-import"
+       data-drag-and-drop-import-invalid-file-message-value="<%= t("import.uploads.sure_import.ndjson_invalid") %>">
     <!-- Overlay -->
     <%= render "imports/drag_drop_overlay", title: t("import.uploads.sure_import.drop_title"), subtitle: t("import.uploads.sure_import.drop_subtitle") %>
 
@@ -91,27 +93,36 @@
 
 <% else %>
   <%# ── Standard CSV upload ── %>
-  <div class="space-y-4" data-controller="drag-and-drop-import">
+  <% wechat_xlsx_import = @import.is_a?(WechatPayImport) %>
+  <div class="space-y-4"
+       data-controller="drag-and-drop-import"
+       data-drag-and-drop-import-invalid-file-message-value="<%= t(wechat_xlsx_import ? ".drop_xlsx_invalid" : ".drop_csv_invalid") %>">
     <!-- Overlay -->
-    <%= render "imports/drag_drop_overlay", title: t(".drop_csv_title"), subtitle: t(".drop_csv_subtitle") %>
+    <%= render "imports/drag_drop_overlay",
+          title: t(wechat_xlsx_import ? ".drop_xlsx_title" : ".drop_csv_title"),
+          subtitle: t(wechat_xlsx_import ? ".drop_xlsx_subtitle" : ".drop_csv_subtitle") %>
 
     <div class="space-y-4 mx-auto max-w-md">
       <div class="text-center space-y-2">
         <h1 class="text-3xl text-primary font-medium"><%= t(".title") %></h1>
-        <p class="text-secondary text-sm"><%= t(".description") %></p>
+        <p class="text-secondary text-sm"><%= t(wechat_xlsx_import ? ".wechat_xlsx_description" : ".description") %></p>
       </div>
 
       <%= render DS::Tabs.new(active_tab: params[:tab] || "csv-upload", url_param_key: "tab", testid: "import-tabs") do |tabs| %>
         <% tabs.with_nav do |nav| %>
-          <% nav.with_btn(id: "csv-upload", label: t(".upload_csv_tab")) %>
+          <% nav.with_btn(id: "csv-upload", label: t(wechat_xlsx_import ? ".upload_xlsx_tab" : ".upload_csv_tab")) %>
           <% nav.with_btn(id: "csv-paste", label: t(".copy_paste_tab")) %>
         <% end %>
 
         <% tabs.with_panel(tab_id: "csv-upload") do %>
           <%= styled_form_with model: @import, scope: :import, url: import_upload_path(@import), multipart: true, class: "space-y-2", data: { drag_and_drop_import_target: "form" } do |form| %>
-            <%= form.select :col_sep, Import.separator_options, label: true %>
+            <% if wechat_xlsx_import %>
+              <%= form.hidden_field :col_sep, value: "," %>
+            <% else %>
+              <%= form.select :col_sep, Import.separator_options, label: true %>
+            <% end %>
 
-            <% if @import.type == "TransactionImport" || @import.type == "TradeImport" %>
+            <% if @import.is_a?(TransactionImport) || @import.type == "TradeImport" %>
               <%= form.select :account_id, Current.user.accessible_accounts.visible.alphabetically.pluck(:name, :id), { label: t(".account_optional_label"), include_blank: t(".multi_account_import"), selected: @import.account_id } %>
             <% end %>
 
@@ -120,7 +131,7 @@
                 <div data-file-upload-target="uploadText" class="flex flex-col items-center">
                   <%= icon("plus", size: "lg", class: "mb-4 mx-auto") %>
                   <p class="mb-2 text-md text-gray text-center">
-                    <span class="font-medium text-primary"><%= t(".browse") %></span> <%= t(".csv_file_prompt") %>
+                    <span class="font-medium text-primary"><%= t(".browse") %></span> <%= t(wechat_xlsx_import ? ".xlsx_file_prompt" : ".csv_file_prompt") %>
                   </p>
                 </div>
 
@@ -131,11 +142,17 @@
                   <p class="text-md font-medium text-primary"></p>
                 </div>
 
-                <%= form.file_field :import_file, id: "import_import_file_csv", class: "hidden", "data-auto-submit-form-target": "auto", "data-file-upload-target": "input", "data-drag-and-drop-import-target": "input" %>
+                <%= form.file_field :import_file,
+                      id: "import_import_file_csv",
+                      accept: wechat_xlsx_import ? ".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : ".csv,text/csv",
+                      class: "hidden",
+                      "data-auto-submit-form-target": "auto",
+                      "data-file-upload-target": "input",
+                      "data-drag-and-drop-import-target": "input" %>
               </div>
             </label>
 
-            <%= form.submit t(".upload_csv_button"), disabled: @import.complete? %>
+            <%= form.submit t(wechat_xlsx_import ? ".upload_xlsx_button" : ".upload_csv_button"), disabled: @import.complete? %>
           <% end %>
         <% end %>
 
@@ -143,7 +160,7 @@
           <%= styled_form_with model: @import, scope: :import, url: import_upload_path(@import), multipart: true, class: "space-y-2" do |form| %>
             <%= form.select :col_sep, Import.separator_options, label: true %>
 
-            <% if @import.type == "TransactionImport" || @import.type == "TradeImport" %>
+            <% if @import.is_a?(TransactionImport) || @import.type == "TradeImport" %>
               <%= form.select :account_id, Current.user.accessible_accounts.visible.alphabetically.pluck(:name, :id), { label: t(".account_optional_label"), include_blank: t(".multi_account_import"), selected: @import.account_id } %>
             <% end %>
 
@@ -159,10 +176,12 @@
       <% end %>
     </div>
 
-    <div class="flex justify-center">
-      <span class="text-secondary text-sm">
-        <%= link_to t(".download_sample_csv"), "/imports/#{@import.id}/upload/sample_csv", class: "text-primary underline", data: { turbo: false } %> <%= t(".to_see_format") %>
-      </span>
-    </div>
+    <% unless wechat_xlsx_import %>
+      <div class="flex justify-center">
+        <span class="text-secondary text-sm">
+          <%= link_to t(".download_sample_csv"), "/imports/#{@import.id}/upload/sample_csv", class: "text-primary underline", data: { turbo: false } %> <%= t(".to_see_format") %>
+        </span>
+      </div>
+    <% end %>
   </div>
 <% end %>

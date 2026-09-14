@@ -28,7 +28,7 @@ class Assistant::Builtin < Assistant::Base
     responder = Assistant::Responder.new(
       message: message,
       instructions: instructions,
-      function_tool_caller: function_tool_caller,
+      function_tool_caller: function_tool_caller(message),
       llm: llm_provider
     )
 
@@ -56,6 +56,8 @@ class Assistant::Builtin < Assistant::Base
 
     responder.respond(previous_response_id: latest_response_id)
   rescue => e
+    return if recover_successful_writes!(assistant_message, e)
+
     if assistant_message&.persisted?
       if assistant_message.content.blank?
         assistant_message.destroy
@@ -71,9 +73,79 @@ class Assistant::Builtin < Assistant::Base
 
     attr_reader :functions
 
-    def function_tool_caller
-      @function_tool_caller ||= Assistant::FunctionToolCaller.new(
-        functions.map { |fn| fn.new(chat.user) }
+    def function_tool_caller(message)
+      Assistant::FunctionToolCaller.new(
+        functions.map { |fn| fn.new(chat.user, context: { source_message: message }) }
+      )
+    end
+
+    # A provider can reject the final, text-only follow-up after write tools
+    # have already committed. Treating that as a failed turn hides the durable
+    # result and makes the Retry button tempting, which can repeat the write.
+    # Preserve the tool calls and finish the bubble with a deterministic local
+    # receipt instead. The provider failure is still captured for diagnostics.
+    def recover_successful_writes!(assistant_message, error)
+      return false unless assistant_message&.persisted?
+
+      completed_writes = assistant_message.tool_calls.select do |tool_call|
+        tool_call.function_name.in?(%w[create_transaction update_transaction]) &&
+          tool_result(tool_call)["success"] == true
+      end
+      return false if completed_writes.empty?
+
+      return false unless assistant_message.append_text!(write_recovery_message(completed_writes))
+      chat.clear_error if chat.error.present?
+      capture_write_recovery!(assistant_message, error, completed_writes)
+      true
+    rescue => recovery_error
+      Rails.logger.error(
+        "Could not recover assistant write receipt: #{recovery_error.class}: #{recovery_error.message}"
+      )
+      false
+    end
+
+    def write_recovery_message(tool_calls)
+      locale = chat.user.locale.presence || I18n.default_locale
+
+      I18n.with_locale(locale) do
+        lines = tool_calls.map do |tool_call|
+          result = tool_result(tool_call)
+          transaction = result.fetch("transaction", {})
+          label = transaction["name"].presence || transaction["id"].presence || tool_call.function_name
+          amount = transaction["amount_formatted"].presence
+          account = transaction.dig("account", "name").presence
+          details = [ amount, account ].compact.join(" · ")
+          "- #{label}#{details.present? ? "（#{details}）" : ""}"
+        end
+
+        [
+          I18n.t("chat.write_recovery.completed", count: tool_calls.size),
+          "",
+          *lines,
+          "",
+          I18n.t("chat.write_recovery.provider_summary_failed")
+        ].join("\n")
+      end
+    end
+
+    def tool_result(tool_call)
+      tool_call.function_result.to_h.stringify_keys
+    end
+
+    def capture_write_recovery!(assistant_message, error, tool_calls)
+      DebugLogEntry.capture(
+        category: "assistant",
+        level: "warn",
+        message: "Write tools completed but the provider failed to generate the final response",
+        source: "assistant.write_recovery",
+        metadata: {
+          chat_id: chat.id,
+          message_id: assistant_message.id,
+          tool_names: tool_calls.map(&:function_name),
+          error_class: error.class.name,
+          error_message: error.message
+        },
+        family: chat.user.family
       )
     end
 

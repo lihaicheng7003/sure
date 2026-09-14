@@ -19,7 +19,7 @@ class DS::Buttonish < DesignSystemComponent
       icon_classes: "text-link"
     },
     destructive: {
-      container_classes: "text-inverse button-bg-destructive hover:button-bg-destructive-hover disabled:bg-red-200 theme-dark:disabled:bg-red-600",
+      container_classes: "text-inverse button-bg-destructive hover:button-bg-destructive-hover disabled:button-bg-disabled",
       icon_classes: "text-inverse"
     },
     outline: {

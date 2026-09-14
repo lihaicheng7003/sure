@@ -148,7 +148,8 @@ At the time of writing, `tools/list` includes:
 | `create_goal` | Create a savings goal linked to depository accounts |
 | `create_tag` / `update_tag` | Manage tags |
 | `create_category` / `update_category` | Manage categories |
-| `update_transaction` | Edit a transaction's metadata (name, notes, category, merchant, tags) |
+| `create_transaction` | Create one confirmed income or expense transaction in a writable account; retries are idempotent |
+| `update_transaction` | Edit a transaction's metadata (name, notes, category, merchant, tags) after explicit confirmation (`confirmed: true`) |
 | `update_budget` | Update budget allocations for a month |
 | `import_bank_statement` | Import bank statement data |
 | `search_family_files` | Search documents uploaded through the import flow. Note this is the vector-store document index, not the Statement Vault — statements archived via `upload_account_statement` are not searchable through it |

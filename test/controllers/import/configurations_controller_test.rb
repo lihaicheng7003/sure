@@ -72,6 +72,19 @@ class Import::ConfigurationsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "show renders the Alipay configuration partial" do
+    alipay = @user.family.imports.create!(
+      type: "AlipayImport",
+      raw_file_str: "交易时间,收/支,金额\n2024-01-01 12:00:00,支出,10.00\n",
+      col_sep: ","
+    )
+
+    get import_configuration_url(alipay)
+
+    assert_response :success
+    assert_select "button", text: "Process bill"
+  end
+
   test "updating a valid configuration regenerates rows" do
     TransactionImport.any_instance.expects(:generate_rows_from_csv).once
 

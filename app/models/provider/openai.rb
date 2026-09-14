@@ -820,7 +820,8 @@ class Provider::Openai < Provider
           estimated_cost: nil,
           metadata: {
             error: safe_error_message(error),
-            http_status_code: http_status_code
+            http_status_code: http_status_code,
+            error_detail: safe_error_detail(error)
           }
         )
 
@@ -892,6 +893,29 @@ class Provider::Openai < Provider
       error&.message
     rescue => e
       "(message unavailable: #{e.class})"
+    end
+
+    # Preserve only provider-supplied diagnostic fields. A raw error body can
+    # echo the full financial prompt, so it must never enter the usage ledger.
+    def safe_error_detail(error)
+      response = error.respond_to?(:response) ? error.response : nil
+      body = if error.respond_to?(:response_body)
+        error.response_body
+      elsif response.respond_to?(:[])
+        response[:body]
+      end
+      body = JSON.parse(body) if body.is_a?(String)
+      body = body.with_indifferent_access if body.respond_to?(:with_indifferent_access)
+      nested = body.is_a?(Hash) ? body[:error] : nil
+      nested = nested.with_indifferent_access if nested.respond_to?(:with_indifferent_access)
+
+      detail = {}
+      detail[:type] = nested[:type] if nested.is_a?(Hash) && nested[:type].present?
+      detail[:message] = nested[:message] if nested.is_a?(Hash) && nested[:message].present?
+      detail[:code] = nested[:code] if nested.is_a?(Hash) && nested[:code].present?
+      detail.presence
+    rescue JSON::ParserError, TypeError
+      nil
     end
 
     # Builds a useful error message when the OpenAI Responses stream ended

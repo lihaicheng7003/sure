@@ -1,8 +1,11 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require Rails.root.join("test/support/wechat_xlsx_test_helper").to_s
 
 class Api::V1::ImportsControllerTest < ActionDispatch::IntegrationTest
+  include WechatXlsxTestHelper
+
   setup do
     @user = users(:family_admin)
     @family = @user.family
@@ -281,6 +284,48 @@ class Api::V1::ImportsControllerTest < ActionDispatch::IntegrationTest
 
     created_import = Import.find(json_response["data"]["id"])
     assert_equal csv_content, created_import.raw_file_str
+  end
+
+  test "should create a WeChat Pay import from an XLSX file" do
+    assert_difference("Import.count", 1) do
+      assert_difference("Import::Row.count", 2) do
+        post api_v1_imports_url,
+             params: {
+               type: "WechatPayImport",
+               account_id: @account.id,
+               file: wechat_xlsx_upload
+             },
+             headers: api_headers(@api_key)
+      end
+    end
+
+    assert_response :created
+    import = Import.find(JSON.parse(response.body).dig("data", "id"))
+
+    assert_instance_of WechatPayImport, import
+    assert_equal "交易时间", import.csv_headers.first
+    assert_equal 2, import.rows_count
+  end
+
+  test "should reject payment imports with no valid bill rows without persisting an import" do
+    content = <<~CSV
+      交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号,商户单号,备注
+      2024-07-01 12:00:00,商户消费,商户甲,商品甲,支出,10.00,零钱,支付失败,WX-FAIL,,
+    CSV
+
+    assert_no_difference([ "Import.count", "Import::Row.count" ]) do
+      post api_v1_imports_url,
+           params: {
+             type: "WechatPayImport",
+             account_id: @account.id,
+             raw_file_content: content
+           },
+           headers: api_headers(@api_key)
+    end
+
+    assert_response :unprocessable_entity
+    payload = JSON.parse(response.body)
+    assert_equal "invalid_import_content", payload["error"]
   end
 
   test "should create import and generate rows when configured" do
@@ -1182,6 +1227,50 @@ class Api::V1::ImportsControllerTest < ActionDispatch::IntegrationTest
     assert_empty data["missing_required_headers"]
     assert_includes data["required_headers"], "Date"
     assert_includes data["required_headers"], "Amount"
+  end
+
+  test "should preflight an Alipay export with a metadata preamble and header aliases" do
+    alipay_content = [
+      "支付宝交易记录明细查询",
+      "账号:[example@example.com]",
+      "交易创建时间,类型,交易对方,商品名称,金额（元）,收/支,交易状态,付款方式,交易号",
+      "2024-01-01 12:00:00,消费,示例餐厅,午餐,28.50,支出,交易成功,余额,ALI-1"
+    ].join("\n")
+
+    assert_no_difference("Import.count") do
+      post preflight_api_v1_imports_url,
+           params: { type: "AlipayImport", raw_file_content: alipay_content },
+           headers: api_headers(@read_only_api_key)
+    end
+
+    assert_response :success
+    data = JSON.parse(response.body)["data"]
+
+    assert_equal "AlipayImport", data["type"]
+    assert_equal true, data["valid"]
+    assert_equal 1, data.dig("stats", "rows_count")
+    assert_empty data["missing_required_headers"]
+  end
+
+  test "should preflight a WeChat Pay XLSX export without persisting it" do
+    upload = wechat_xlsx_upload
+    original_byte_size = upload.size
+
+    assert_no_difference("Import.count") do
+      post preflight_api_v1_imports_url,
+           params: { type: "WechatPayImport", file: upload },
+           headers: api_headers(@read_only_api_key)
+    end
+
+    assert_response :success
+    data = JSON.parse(response.body)["data"]
+
+    assert_equal "WechatPayImport", data["type"]
+    assert_equal true, data["valid"]
+    assert_equal 2, data.dig("stats", "rows_count")
+    assert_equal original_byte_size, data.dig("content", "byte_size")
+    assert_equal "交易时间", data["headers"].first
+    assert_empty data["missing_required_headers"]
   end
 
   test "should apply Actual defaults before preflight header validation" do

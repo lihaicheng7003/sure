@@ -123,7 +123,7 @@ RSpec.describe 'API V1 Imports', type: :request do
     end
 
     post 'Create import' do
-      description 'Create a new import from raw CSV content, inline Sure NDJSON content, or an uploaded Sure NDJSON file. CSV content is limited to 10MB.'
+      description 'Create a new import from raw CSV content, a WeChat Pay XLSX bill, inline Sure NDJSON content, or an uploaded Sure NDJSON file. CSV and XLSX files are limited to 10MB.'
       tags 'Imports'
       security [ { apiKeyAuth: [] } ]
       consumes 'application/json', 'multipart/form-data'
@@ -135,6 +135,11 @@ RSpec.describe 'API V1 Imports', type: :request do
           raw_file_content: {
             type: :string,
             description: 'Raw CSV or Sure NDJSON content as a string. CSV content is limited to 10MB. Required for SureImport unless a multipart file is uploaded.'
+          },
+          file: {
+            type: :string,
+            format: :binary,
+            description: 'CSV, WeChat Pay XLSX, or Sure NDJSON upload when using multipart/form-data. CSV and XLSX files are limited to 10MB.'
           },
           type: {
             type: :string,
@@ -250,7 +255,7 @@ RSpec.describe 'API V1 Imports', type: :request do
         run_test!
       end
 
-      response '422', 'validation error or publish rejection' do
+      response '422', 'validation, row generation, or publish rejection' do
         schema oneOf: [
           { '$ref' => '#/components/schemas/ErrorResponse' },
           { '$ref' => '#/components/schemas/ErrorResponseWithImportId' }
@@ -381,7 +386,7 @@ RSpec.describe 'API V1 Imports', type: :request do
 
   path '/api/v1/imports/preflight' do
     post 'Validate import content without creating an import' do
-      description 'Validate CSV or Sure NDJSON import content and return counts, headers, warnings, and validation errors without persisting an import or enqueueing jobs. CSV content is limited to 10MB.'
+      description 'Validate CSV, WeChat Pay XLSX, or Sure NDJSON import content and return counts, headers, warnings, and validation errors without persisting an import or enqueueing jobs. CSV and XLSX files are limited to 10MB.'
       tags 'Imports'
       security [ { apiKeyAuth: [] } ]
       consumes 'application/json', 'multipart/form-data'
@@ -397,7 +402,7 @@ RSpec.describe 'API V1 Imports', type: :request do
           file: {
             type: :string,
             format: :binary,
-            description: 'CSV or Sure NDJSON upload when using multipart/form-data. CSV files are limited to 10MB.'
+            description: 'CSV, WeChat Pay XLSX, or Sure NDJSON upload when using multipart/form-data. CSV and XLSX files are limited to 10MB.'
           },
           type: {
             type: :string,

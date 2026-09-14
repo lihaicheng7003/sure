@@ -30,7 +30,7 @@
     <% end %>
 
     <%
-      financial_tool_types = %w[MintImport ActualImport YnabImport QifImport SureImport DocumentImport PdfImport]
+      financial_tool_types = %w[AlipayImport WechatPayImport MintImport ActualImport YnabImport QifImport SureImport DocumentImport PdfImport]
       import_type = params[:type].presence || @pending_import&.type
       active_tab = import_type.present? && !import_type.in?(financial_tool_types) ? "raw_data" : "financial_tools"
     %>
@@ -98,6 +98,28 @@
                 image: "mint-logo.jpeg",
                 label: t(".import_mint"),
                 enabled: true %>
+            <% end %>
+
+            <% if params[:type].nil? || params[:type] == "AlipayImport" %>
+              <%= render "imports/import_option",
+                type: "AlipayImport",
+                icon_name: "scan-line",
+                icon_bg_class: "bg-info/10",
+                icon_text_class: "text-info",
+                label: t(".import_alipay"),
+                enabled: has_accounts,
+                disabled_message: requires_account_message %>
+            <% end %>
+
+            <% if params[:type].nil? || params[:type] == "WechatPayImport" %>
+              <%= render "imports/import_option",
+                type: "WechatPayImport",
+                icon_name: "message-circle",
+                icon_bg_class: "bg-success/10",
+                icon_text_class: "text-success",
+                label: t(".import_wechat_pay"),
+                enabled: has_accounts,
+                disabled_message: requires_account_message %>
             <% end %>
 
             <% if params[:type].nil? || params[:type] == "ActualImport" %>

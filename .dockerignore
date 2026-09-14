@@ -43,3 +43,7 @@
 # Ignore Docker-related files
 /.dockerignore
 /Dockerfile*
+
+# Local mainland payment exports can contain sensitive financial data.
+/支付宝交易明细*.csv
+/微信支付账单流水文件*.xlsx

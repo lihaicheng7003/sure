@@ -201,6 +201,29 @@ class Provider::OpenaiTest < ActiveSupport::TestCase
     end
   end
 
+  test "provider error diagnostics exclude unrecognized response fields" do
+    error = Faraday::BadRequestError.new(
+      "bad request",
+      {
+        body: {
+          error: {
+            type: "invalid_request_error",
+            code: "invalid_tool_result",
+            message: "Tool result is invalid",
+            echoed_prompt: "private financial data"
+          }
+        }
+      }
+    )
+
+    detail = @subject.send(:safe_error_detail, error)
+
+    assert_equal "invalid_request_error", detail[:type]
+    assert_equal "invalid_tool_result", detail[:code]
+    assert_equal "Tool result is invalid", detail[:message]
+    assert_not_includes detail.to_json, "private financial data"
+  end
+
   test "auto categorizes transactions by various attributes" do
     VCR.use_cassette("openai/auto_categorize") do
       input_transactions = [

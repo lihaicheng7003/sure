@@ -13,6 +13,9 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
 
         This tool can update the transaction name, notes, category, merchant, and
         tags. It will not edit split child transactions directly.
+
+        Confirm the exact changes with the user before calling this tool. Call
+        only after confirmation, with confirmed set to true.
       INSTRUCTIONS
     end
   end
@@ -23,11 +26,15 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
 
   def params_schema
     build_schema(
-      required: [ "id" ],
+      required: %w[id confirmed],
       properties: {
         id: {
           type: "string",
           description: "Transaction ID from get_transactions"
+        },
+        confirmed: {
+          type: "boolean",
+          description: "Must be true only after the user explicitly confirms the displayed changes."
         },
         name: {
           type: "string",
@@ -55,6 +62,9 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
   end
 
   def call(params = {})
+    return error("confirmation_required", "Ask the user to confirm the exact changes before updating the transaction.") unless params["confirmed"] == true
+    return error("confirmation_required", "The user must confirm previously displayed changes in a separate message.") unless confirmed_in_chat?
+
     transaction = find_transaction(params["id"])
     return error("not_found", "Transaction with id '#{params["id"]}' not found.") unless transaction
 
@@ -96,6 +106,21 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
   end
 
   private
+    def confirmed_in_chat?
+      return true unless source_message
+      return false unless source_message.content.to_s.strip.match?(
+        /\A(?:确认(?:以上|上述)?(?:修改|更新|交易|执行)?|同意|执行|可以|好的?|是的?|yes|confirm|proceed|do it)[。！!.\s]*\z/i
+      )
+
+      previous_message = source_message.chat.conversation_messages
+        .where(status: "complete")
+        .where("created_at < ?", source_message.created_at)
+        .ordered
+        .last
+
+      previous_message.is_a?(AssistantMessage)
+    end
+
     def find_transaction(id)
       return nil unless valid_uuid?(id)
 

@@ -109,6 +109,10 @@ zh-CN:
         instructions: 选择继续即可解析 CSV 并进入清理步骤。
       mint_import:
         date_format_label: 日期格式
+      chinese_payment_import:
+        title: 已识别%{source}
+        description: 系统会自动识别交易时间、收支方向、人民币金额、支付方式、状态和订单号；失败和关闭的交易会被跳过，退款会按各平台账单格式自动处理。
+        apply_configuration: 处理账单
       actual_import:
         preconfigured_notice: 我们已为您的 Actual Budget 导入预先配置好了。请继续下一步。
         leave_empty: 留空
@@ -167,13 +171,20 @@ zh-CN:
         qif_uploaded: QIF 文件上传成功。
       show:
         csv_invalid: 必须是有效的 CSV，且至少包含标题和一行数据
+        payment_bill_invalid: 无法读取该支付账单，请上传从官方导出的原始文件
         drop_csv_title: 拖放 CSV 以上传
         drop_csv_subtitle: 您的文件将自动上传
+        drop_csv_invalid: 请上传有效的 CSV 文件。
+        drop_xlsx_title: 拖放微信支付 XLSX 账单以上传
+        drop_xlsx_subtitle: 您的文件将自动解析并上传
+        drop_xlsx_invalid: 请上传有效的微信支付 XLSX 账单。
         upload_csv_tab: 上传 CSV
+        upload_xlsx_tab: 上传 XLSX
         copy_paste_tab: 复制并粘贴
         account_optional_label: 账户（可选）
         multi_account_import: 多账户导入
         upload_csv_button: 上传 CSV
+        upload_xlsx_button: 上传 XLSX
         paste_csv_placeholder: 将 CSV 文件内容粘贴到这里
         download_sample_csv: 下载示例 CSV
         to_see_format: 以查看所需的 CSV 格式
@@ -186,6 +197,8 @@ zh-CN:
         qif_submit: 上传 QIF
         browse: 浏览
         csv_file_prompt: 将您的 CSV 文件添加到这里
+        xlsx_file_prompt: 将微信支付导出的 XLSX 账单添加到这里
+        wechat_xlsx_description: 上传微信支付账单流水 XLSX 文件；交易时间、收支方向、金额、支付方式和订单号将自动识别。
         description: 请在下方粘贴或上传您的 CSV 文件。开始前请先阅读下方表格中的说明。
         instructions_1: 下方示例 CSV 展示了可用于导入的列。
         instructions_2: 您的 CSV 必须有表头行
@@ -277,6 +290,8 @@ zh-CN:
           view: 查看
         type_labels:
           transaction_import: 交易
+          alipay_import: 支付宝
+          wechat_pay_import: 微信支付
           trade_import: 投资交易
           account_import: 账户
           mint_import: Mint
@@ -294,6 +309,8 @@ zh-CN:
       import_accounts: 导入账户
       import_categories: 导入分类
       import_mint: 从 Mint 导入
+      import_alipay: 导入支付宝账单
+      import_wechat_pay: 导入微信支付账单
       import_portfolio: 导入投资数据
       import_rules: 导入规则
       import_transactions: 导入交易记录
@@ -359,6 +376,8 @@ zh-CN:
       error_description: 无法按所选格式解析日期，请检查示例。
     type_labels:
       transaction_import: 交易导入
+      alipay_import: 支付宝账单导入
+      wechat_pay_import: 微信支付账单导入
       trade_import: 投资交易导入
       account_import: 账户导入
       mint_import: Mint 导入
@@ -400,6 +419,7 @@ zh-CN:
       finalize_mappings: 完成映射
     errors:
       custom_column_requires_inflow: 自定义列需要选择流入金额列。
+      no_payment_bill_records: 未找到可导入的支付记录。请确认文件是支付宝或微信支付导出的 CSV，且包含已完成的交易。
     document_types:
       bank_statement: 银行账单
       credit_card_statement: 信用卡账单

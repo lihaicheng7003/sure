@@ -84,14 +84,21 @@ class Api::V1::ImportsController < Api::V1::BaseController
         }, status: :unprocessable_entity
       end
 
-      unless Import::ALLOWED_CSV_MIME_TYPES.include?(file.content_type)
+      unless @import.upload_file_type_allowed?(file)
         return render json: {
           error: "invalid_file_type",
-          message: "Invalid file type. Please upload a CSV file."
+          message: "Invalid file type. Please upload a supported import file."
         }, status: :unprocessable_entity
       end
 
-      @import.raw_file_str = file.read
+      begin
+        @import.raw_file_str = @import.normalized_upload_content(file)
+      rescue Import::InvalidUploadedFileError
+        return render json: {
+          error: "invalid_file",
+          message: "The uploaded payment bill could not be read."
+        }, status: :unprocessable_entity
+      end
     elsif params[:raw_file_content].present?
       if params[:raw_file_content].bytesize > Import.max_csv_size
         return render json: {
@@ -110,8 +117,16 @@ class Api::V1::ImportsController < Api::V1::BaseController
         begin
           @import.generate_rows_from_csv
           @import.reload
-        rescue StandardError => e
-          Rails.logger.error "Row generation failed for import #{@import.id}: #{e.message}"
+        rescue CSV::MalformedCSVError, ActiveRecord::RecordInvalid, Import::InvalidUploadedFileError => e
+          capture_import_failure(e)
+          errors = @import.errors.full_messages.presence || [ "The uploaded file contains no valid import rows." ]
+          @import.destroy!
+          render json: {
+            error: "invalid_import_content",
+            message: "Import rows could not be generated from the uploaded file.",
+            errors: errors
+          }, status: :unprocessable_entity
+          return
         end
       end
 
@@ -212,6 +227,22 @@ class Api::V1::ImportsController < Api::V1::BaseController
         :amount_type_strategy,
         :amount_type_inflow_value,
         :rows_to_skip
+      )
+    end
+
+    def capture_import_failure(error)
+      DebugLogEntry.capture(
+        category: "imports",
+        level: "warn",
+        message: "API import upload could not generate rows",
+        source: "api.v1.imports.create",
+        metadata: {
+          import_id: @import.id,
+          import_type: @import.type,
+          error_class: error.class.name,
+          error_message: error.message
+        },
+        family: current_resource_owner.family
       )
     end
 

@@ -112,7 +112,7 @@ class ImportsController < ApplicationController
         return
       end
 
-      unless Import::ALLOWED_CSV_MIME_TYPES.include?(file.content_type)
+      unless import.upload_file_type_allowed?(file)
         import.destroy
         redirect_to new_import_path, alert: t("imports.create.invalid_file_type")
         return
@@ -120,7 +120,13 @@ class ImportsController < ApplicationController
 
       # Stream reading is not fully applicable here as we store the raw string in the DB,
       # but we have validated size beforehand to prevent memory exhaustion from massive files.
-      import.update!(raw_file_str: file.read)
+      begin
+        import.update!(raw_file_str: import.normalized_upload_content(file))
+      rescue Import::InvalidUploadedFileError
+        import.destroy
+        redirect_to new_import_path, alert: t("import.uploads.show.payment_bill_invalid")
+        return
+      end
 
       redirect_to import_configuration_path(import), notice: t("imports.create.csv_uploaded")
     else

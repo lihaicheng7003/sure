@@ -72,6 +72,7 @@ module Assistant
         Function::CreateCategory,
         Function::UpdateCategory,
         Function::GetMerchants,
+        Function::CreateTransaction,
         Function::UpdateTransaction,
         Function::UpdateBudget
       ]

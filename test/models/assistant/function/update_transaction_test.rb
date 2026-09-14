@@ -13,6 +13,7 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
 
     result = @function.call(
       "id" => @transaction.id,
+      "confirmed" => true,
       "category_id" => category.id,
       "notes" => "Updated by assistant",
       "tag_ids" => [ tag.id ]
@@ -32,6 +33,7 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
 
     result = @function.call(
       "id" => @transaction.id,
+      "confirmed" => true,
       "category_id" => nil,
       "merchant_id" => nil,
       "notes" => nil,
@@ -58,6 +60,7 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
 
     result = @function.call(
       "id" => @transaction.id,
+      "confirmed" => true,
       "category_id" => other_category.id
     )
 
@@ -69,7 +72,7 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
     transaction = transactions(:transfer_in)
     function = Assistant::Function::UpdateTransaction.new(users(:family_member))
 
-    result = function.call("id" => transaction.id, "notes" => "Should not be saved")
+    result = function.call("id" => transaction.id, "notes" => "Should not be saved", "confirmed" => true)
 
     assert_equal false, result[:success]
     assert_equal "not_authorized", result[:error]
@@ -81,13 +84,21 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
     transaction.entry.account.account_shares.find_by!(user: users(:family_member)).update!(permission: "read_write")
     function = Assistant::Function::UpdateTransaction.new(users(:family_member))
 
-    annotation_result = function.call("id" => transaction.id, "notes" => "Shared note")
-    rename_result = function.call("id" => transaction.id, "name" => "Renamed transaction")
+    annotation_result = function.call("id" => transaction.id, "notes" => "Shared note", "confirmed" => true)
+    rename_result = function.call("id" => transaction.id, "name" => "Renamed transaction", "confirmed" => true)
 
     assert_equal true, annotation_result[:success]
     assert_equal "Shared note", transaction.reload.entry.notes
     assert_equal false, rename_result[:success]
     assert_equal "not_authorized", rename_result[:error]
     assert_equal "Payment received from checking account", transaction.reload.entry.name
+  end
+
+  test "requires explicit confirmation" do
+    result = @function.call("id" => @transaction.id, "notes" => "Should not be saved", "confirmed" => false)
+
+    assert_equal false, result[:success]
+    assert_equal "confirmation_required", result[:error]
+    assert_not_equal "Should not be saved", @transaction.reload.entry.notes
   end
 end

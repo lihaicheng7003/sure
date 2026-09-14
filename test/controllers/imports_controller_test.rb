@@ -24,6 +24,8 @@ class ImportsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
 
     assert_select "turbo-frame#modal"
+    assert_select "button", text: "Import an Alipay bill"
+    assert_select "button", text: "Import a WeChat Pay bill"
   end
 
   test "cancel marks a lost import as failed" do
@@ -72,8 +74,10 @@ class ImportsControllerTest < ActionDispatch::IntegrationTest
     assert_select "button", text: "Import from Actual Budget", count: 1
     assert_select "button", text: "Import from Quicken (QIF)", count: 1
     assert_select "button", text: "Import from YNAB", count: 1
-    assert_select "span", text: "Import accounts first to unlock this option.", count: 2
-    assert_select "div[aria-disabled=true]", count: 2
+    assert_select "button", text: "Import an Alipay bill", count: 0
+    assert_select "button", text: "Import a WeChat Pay bill", count: 0
+    assert_select "span", text: "Import accounts first to unlock this option.", count: 4
+    assert_select "div[aria-disabled=true]", count: 4
   end
 
   test "creates import" do

@@ -18,7 +18,10 @@ class Import::UploadsController < ApplicationController
       handle_qif_upload
     elsif @import.is_a?(SureImport)
       update_sure_import_upload
-    elsif csv_valid?(csv_str)
+    elsif uploaded_file_too_large?
+      flash.now[:alert] = t("imports.create.file_too_large", max_size: Import.max_csv_size / 1.megabyte)
+      render :show, status: :unprocessable_entity
+    elsif csv_valid?(@import.csv_content_for_parsing(csv_str))
       @import.account = import_account_id.present? ? accessible_accounts.find(import_account_id) : nil
       @import.assign_attributes(raw_file_str: csv_str, col_sep: upload_params[:col_sep])
       @import.save!(validate: false)
@@ -29,6 +32,9 @@ class Import::UploadsController < ApplicationController
 
       render :show, status: :unprocessable_entity
     end
+  rescue Import::InvalidUploadedFileError
+    flash.now[:alert] = t("import.uploads.show.payment_bill_invalid")
+    render :show, status: :unprocessable_entity
   end
 
   private
@@ -91,7 +97,15 @@ class Import::UploadsController < ApplicationController
     end
 
     def csv_str
-      @csv_str ||= upload_params[:import_file]&.read || upload_params[:raw_file_str]
+      @csv_str ||= if upload_params[:import_file].present?
+        @import.normalized_upload_content(upload_params[:import_file])
+      else
+        upload_params[:raw_file_str]
+      end
+    end
+
+    def uploaded_file_too_large?
+      upload_params[:import_file].present? && upload_params[:import_file].size > Import.max_csv_size
     end
 
     def csv_valid?(str)

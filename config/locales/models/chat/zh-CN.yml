@@ -1,6 +1,9 @@
 ---
 zh-CN:
   chat:
+    write_recovery:
+      completed: 已成功完成 %{count} 笔交易操作：
+      provider_summary_failed: AI 提供商未能生成最终总结；以上操作已经完成，请勿重试。
     errors:
       rate_limited: AI 提供商当前已触发限流，请几分钟后再试。
       temporarily_unavailable: AI 提供商当前暂时不可用，请几分钟后再试。

@@ -1,6 +1,7 @@
 class Import < ApplicationRecord
   MaxRowCountExceededError = Class.new(StandardError)
   MappingError = Class.new(StandardError)
+  InvalidUploadedFileError = Class.new(StandardError)
 
   # A hard-killed worker (OOM, SIGKILL during deploy) loses its in-flight job
   # permanently, wedging the record in importing/reverting with no UI recourse.
@@ -39,7 +40,7 @@ class Import < ApplicationRecord
 
   DOCUMENT_TYPES = %w[bank_statement credit_card_statement investment_statement financial_document contract other].freeze
 
-  TYPES = %w[TransactionImport TradeImport AccountImport MintImport ActualImport YnabImport CategoryImport RuleImport MerchantImport PdfImport QifImport SureImport].freeze
+  TYPES = %w[TransactionImport AlipayImport WechatPayImport TradeImport AccountImport MintImport ActualImport YnabImport CategoryImport RuleImport MerchantImport PdfImport QifImport SureImport].freeze
   SIGNAGE_CONVENTIONS = %w[inflows_positive inflows_negative]
   SEPARATORS = [ [ "Comma (,)", "," ], [ "Semicolon (;)", ";" ] ].freeze
 
@@ -349,6 +350,34 @@ class Import < ApplicationRecord
     @csv_sample ||= parsed_csv.first(2)
   end
 
+  # Returns the uploaded content in the form that should be handed to Ruby's CSV
+  # parser. Most imports only need the user-selected preamble skip, while formats
+  # such as Alipay and WeChat Pay override this to locate their exported header.
+  def csv_content_for_parsing(content = raw_file_str)
+    csv_content = content.to_s
+    return csv_content unless rows_to_skip.to_i.positive?
+
+    csv_content.lines.drop(rows_to_skip.to_i).join
+  end
+
+  def upload_file_type_allowed?(file)
+    ALLOWED_CSV_MIME_TYPES.include?(file.content_type)
+  end
+
+  def normalized_upload_content(file)
+    file.read
+  end
+
+  # Each inner array contains interchangeable header names for one required
+  # field. Generic imports expose one configured name per field; fixed-format
+  # imports can override this with the aliases used by different export versions.
+  def required_csv_header_groups
+    required_column_keys.filter_map do |key|
+      label = respond_to?("#{key}_col_label") ? public_send("#{key}_col_label").presence : nil
+      [ label || key.to_s ]
+    end
+  end
+
   def dry_run
     mappings = {
       transactions: rows_count,
@@ -635,12 +664,7 @@ class Import < ApplicationRecord
     def parsed_csv
       return @parsed_csv if defined?(@parsed_csv)
 
-      csv_content = raw_file_str || ""
-      if rows_to_skip.to_i > 0
-        csv_content = csv_content.lines.drop(rows_to_skip).join
-      end
-
-      @parsed_csv = self.class.parse_csv_str(csv_content, col_sep: col_sep)
+      @parsed_csv = self.class.parse_csv_str(csv_content_for_parsing, col_sep: col_sep)
     end
 
     # Normalizes a raw CSV numeric string into a plain, parseable decimal string

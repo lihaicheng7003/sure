@@ -11,8 +11,9 @@ class Assistant::Function
 
   MAX_PAGE_SIZE = 100
 
-  def initialize(user)
+  def initialize(user, context: {})
     @user = user
+    @context = context
   end
 
   def call(params = {})
@@ -46,7 +47,11 @@ class Assistant::Function
   end
 
   private
-    attr_reader :user
+    attr_reader :user, :context
+
+    def source_message
+      context[:source_message]
+    end
 
     def build_schema(properties: {}, required: [])
       {
