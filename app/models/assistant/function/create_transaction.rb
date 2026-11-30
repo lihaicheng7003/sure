@@ -23,7 +23,8 @@ class Assistant::Function::CreateTransaction < Assistant::Function
 
         Generate a fresh UUID for idempotency_key after confirmation and reuse that
         same UUID only when retrying the same transaction. Never reuse it for a
-        different transaction.
+        different transaction. If the source supplies an external record ID,
+        include external_id and its source label on the original call and retries.
       INSTRUCTIONS
     end
   end
@@ -82,6 +83,14 @@ class Assistant::Function::CreateTransaction < Assistant::Function
         idempotency_key: {
           type: "string",
           description: "Fresh UUID for this confirmed transaction; reuse only for an identical retry."
+        },
+        external_id: {
+          type: "string",
+          description: "Optional stable record ID from a statement or another source."
+        },
+        source: {
+          type: "string",
+          description: "Source label for external_id. Defaults to mcp."
         }
       }
     )
@@ -120,24 +129,40 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       currency: account.currency,
       notes: params["notes"],
       idempotency_key: idempotency_key,
+      external_id: attributes[:external_id],
+      source: attributes[:source],
       entryable: transaction
     )
 
     Entry.transaction do
       entry.save!
-      entry.sync_account_later
       entry.lock_saved_attributes!
       entry.mark_user_modified!
       transaction.lock_attr!(:tag_ids) if transaction.tags.any?
     end
 
-    success_result(transaction.reload, duplicate: false)
+    result = success_result(transaction.reload, duplicate: false)
+    begin
+      entry.sync_account_later
+    rescue StandardError => e
+      result[:warning] = "Transaction created, but the account sync could not be enqueued (#{e.class})."
+    end
+    entry.apply_immediate_rules_later
+    result
   rescue ActiveRecord::RecordNotUnique
     existing_entry = account&.entries&.find_by(idempotency_key: idempotency_key)
-    raise unless existing_entry
+    return existing_result(existing_entry, attributes, params) if existing_entry
 
-    existing_result(existing_entry, attributes, params)
+    if attributes[:external_id] && account.entries.exists?(attributes.slice(:source, :external_id))
+      return error("idempotency_conflict", "This external record already exists under another key.")
+    end
+    raise
   rescue ActiveRecord::RecordInvalid => e
+    if e.record.errors.of_kind?(:external_id, :taken)
+      existing_entry = account.entries.find_by(idempotency_key: idempotency_key)
+      return existing_result(existing_entry, attributes, params) if existing_entry
+      return error("idempotency_conflict", "This external record already exists under another key.")
+    end
     error("validation_failed", e.record.errors.full_messages.join("; "))
   end
 
@@ -164,13 +189,16 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       tag_ids = Array(params["tag_ids"]).map(&:to_s).reject(&:blank?).uniq
       return error("invalid_tags", "One or more tag_ids do not belong to the user's family.") unless valid_tag_ids?(tag_ids)
 
+      external_id = params["external_id"].to_s.strip.presence
       {
         name: name,
         date: date,
         amount: nature.in?(%w[income inflow]) ? -amount : amount,
         category: category,
         merchant: merchant,
-        tag_ids: tag_ids
+        tag_ids: tag_ids,
+        external_id: external_id,
+        source: external_id && (params["source"].to_s.strip.presence || "mcp")
       }
     end
 
@@ -223,6 +251,8 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       entry.name == attributes[:name] &&
         entry.date == attributes[:date] &&
         entry.amount == attributes[:amount] &&
+        entry.external_id == attributes[:external_id] &&
+        entry.source == attributes[:source] &&
         entry.notes.to_s == params["notes"].to_s &&
         transaction.category_id == attributes[:category]&.id &&
         transaction.merchant_id == attributes[:merchant]&.id &&
@@ -267,6 +297,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       entry = transaction.entry
       {
         success: true,
+        created: !duplicate,
         duplicate: duplicate,
         transaction: {
           id: transaction.id,

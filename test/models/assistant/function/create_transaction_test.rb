@@ -1,6 +1,8 @@
 require "test_helper"
 
 class Assistant::Function::CreateTransactionTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     @user = users(:family_admin)
     @account = accounts(:depository)
@@ -92,6 +94,46 @@ class Assistant::Function::CreateTransactionTest < ActiveSupport::TestCase
 
       assert_equal false, result[:success]
       assert_equal "idempotency_conflict", result[:error]
+    end
+  end
+
+  test "preserves the external reference and refuses a second write for it" do
+    params = @params.merge("external_id" => "statement-row-12", "source" => "statement")
+    result = @function.call(params)
+    entry = @account.entries.find(result.dig(:transaction, :entry_id))
+    assert_equal [ "statement", "statement-row-12" ], [ entry.source, entry.external_id ]
+
+    assert_no_difference "Transaction.count" do
+      assert @function.call(params)[:duplicate]
+      assert_equal "idempotency_conflict", @function.call(params.merge("idempotency_key" => SecureRandom.uuid))[:error]
+      assert_equal "idempotency_conflict", @function.call(params.merge("external_id" => "another-row"))[:error]
+    end
+  end
+
+  test "returns a receipt and warning if the post-create sync cannot be enqueued" do
+    Entry.any_instance.stubs(:sync_account_later).raises(StandardError, "job backend unavailable")
+
+    result = @function.call(@params)
+    assert result[:created]
+    assert_match(/could not be enqueued/, result[:warning])
+    assert @account.entries.exists?(result.dig(:transaction, :entry_id))
+    assert @function.call(@params)[:duplicate]
+  end
+
+  test "runs immediate rules once for the confirmed transaction" do
+    @user.family.rules.create!(name: "Immediate", resource_type: "transaction", active: true, apply_immediately: true,
+      actions: [ Rule::Action.new(action_type: "exclude_transaction") ])
+
+    result = @function.call(@params)
+    assert result[:created]
+    assert_enqueued_with(job: ApplyImmediateRulesJob, args: [ @user.family, { transaction_ids: [ result.dig(:transaction, :id) ] } ])
+    assert_no_enqueued_jobs(only: ApplyImmediateRulesJob) { @function.call(@params) }
+  end
+
+  test "rejects a confirmed write to another family's account" do
+    function = Assistant::Function::CreateTransaction.new(users(:josh))
+    assert_no_difference "Transaction.count" do
+      assert_equal "account_not_found", function.call(@params)[:error]
     end
   end
 
