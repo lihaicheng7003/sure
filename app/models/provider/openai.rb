@@ -767,11 +767,14 @@ class Provider::Openai < Provider
           call
         end
 
-        payload << {
+        assistant_message = {
           role: "assistant",
-          content: "",  # Some OpenAI-compatible APIs require string, not null
+          content: round_results.first[:assistant_content].to_s,
           tool_calls: tool_calls
         }
+        reasoning_content = round_results.first[:reasoning_content]
+        assistant_message[:reasoning_content] = reasoning_content unless reasoning_content.nil?
+        payload << assistant_message
 
         # Add function results as tool messages
         round_results.each do |fn_result|

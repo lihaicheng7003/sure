@@ -316,6 +316,7 @@ en:
         no_health_check_note: "Connection health check is unavailable for this provider due to the strict rate limit."
       twelve_data_settings:
         api_calls_used: "%{used} / %{limit} API daily calls used (%{percentage})"
+        usage_unavailable: Could not load Twelve Data usage. Check the API key or try again later.
         description: Enter the API key provided by Twelve Data
         env_configured_message: Successfully configured through the TWELVE_DATA_API_KEY environment variable.
         label: API Key

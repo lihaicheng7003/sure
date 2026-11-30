@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Sure 金融领域模型与计算逻辑</title>
+  <style>
+    :root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1a2938; background: #f5f7fa; line-height: 1.65; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: #175b90; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: #0c395b; }
+    header { background: linear-gradient(130deg, #103349, #1b6174); color: white; padding: 3.5rem max(1.5rem, calc((100vw - 1240px) / 2)); }
+    header p { max-width: 850px; color: #d8ecf1; margin-bottom: 0; }
+    h1 { font-size: clamp(2rem, 4vw, 3.2rem); line-height: 1.15; margin: .3rem 0 1rem; letter-spacing: -.035em; }
+    h2 { font-size: 1.65rem; margin: 0 0 1rem; letter-spacing: -.025em; }
+    h3 { font-size: 1.13rem; margin: 1.5rem 0 .55rem; }
+    h4 { margin: 1rem 0 .3rem; }
+    .eyebrow { text-transform: uppercase; font-size: .76rem; letter-spacing: .16em; font-weight: 750; color: #a8dce6; }
+    .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 2rem; max-width: 1330px; padding: 2rem 1.5rem 5rem; margin: auto; align-items: start; }
+    nav { position: sticky; top: 1.5rem; background: white; border: 1px solid #dce5e9; border-radius: 14px; padding: 1.1rem; box-shadow: 0 6px 24px #163a4a0a; }
+    nav strong { display: block; margin-bottom: .65rem; font-size: .9rem; color: #59717f; }
+    nav a { display: block; padding: .34rem .55rem; border-radius: 7px; text-decoration: none; font-size: .9rem; }
+    nav a:hover { background: #e9f4f7; }
+    main { min-width: 0; }
+    section { background: white; border: 1px solid #dce5e9; border-radius: 16px; padding: clamp(1.3rem, 3vw, 2.2rem); margin-bottom: 1.3rem; box-shadow: 0 5px 20px #163a4a08; scroll-margin-top: 1.5rem; }
+    p { margin: .7rem 0; }
+    .lead { font-size: 1.08rem; color: #405867; }
+    .muted, small { color: #627883; }
+    .pill { display: inline-block; padding: .2rem .55rem; margin: .15rem .2rem .15rem 0; border-radius: 100px; background: #e9f4f7; color: #145367; font-size: .82rem; font-weight: 650; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .75rem; margin: 1.1rem 0; }
+    .card { border: 1px solid #d7e5e7; border-radius: 11px; padding: .85rem 1rem; background: #f8fbfb; }
+    .card strong { display: block; color: #15516a; margin-bottom: .2rem; }
+    .card p { margin: 0; font-size: .88rem; }
+    .table-wrap { overflow-x: auto; margin: 1rem 0; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; min-width: 580px; }
+    th, td { padding: .72rem .8rem; border-bottom: 1px solid #e1e9ed; text-align: left; vertical-align: top; }
+    th { background: #edf5f6; color: #274955; font-weight: 700; }
+    tr:last-child td { border-bottom: 0; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .87em; background: #edf3f5; border-radius: 4px; padding: .1em .3em; }
+    pre { overflow-x: auto; white-space: pre; background: #f2f7f8; border: 1px solid #d7e5e7; border-radius: 10px; padding: 1rem; font-size: .85rem; line-height: 1.45; }
+    pre code { background: transparent; padding: 0; font-size: inherit; }
+    .note { border-left: 4px solid #27889a; background: #eef8f8; padding: .8rem 1rem; border-radius: 0 8px 8px 0; margin: 1rem 0; }
+    .warning { border-left-color: #b97727; background: #fff8eb; }
+    .sources { margin-top: 1.25rem; padding-top: .85rem; border-top: 1px solid #e5ecef; font-size: .83rem; color: #607682; }
+    .sources a { margin-right: .8rem; white-space: nowrap; }
+    .diagram { overflow: auto; border: 1px solid #d7e5e7; background: #f8fbfb; border-radius: 12px; margin: 1rem 0; padding: .5rem; }
+    .diagram .mermaid { background: transparent; border: 0; margin: 0; }
+    .diagram figcaption { padding: .2rem .8rem .7rem; font-size: .82rem; color: #647b86; }
+    .skip { position: absolute; left: -10000px; top: auto; }
+    .skip:focus { left: 1rem; top: 1rem; background: white; padding: .6rem; z-index: 3; }
+    footer { text-align: center; color: #627883; font-size: .82rem; padding: 0 1rem 2rem; }
+    @media (max-width: 820px) { .shell { display: block; padding: 1rem; } nav { position: static; margin-bottom: 1rem; } nav a { display: inline-block; } header { padding: 2.5rem 1rem; } }
+    @media print { :root { background: white; } header { color: #172d3b; background: white; padding: 1rem 0; } header p, .eyebrow { color: #405867; } .shell { display: block; padding: 0; } nav { display: none; } section { border: 0; box-shadow: none; break-inside: avoid; padding: 1rem 0; } a { color: inherit; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#content">跳转到正文</a>
+  <header>
+    <div class="eyebrow">Sure · Architecture Reference</div>
+    <h1>金融领域模型与计算逻辑</h1>
+    <p>以当前仓库实现为准，梳理账户、流水、余额、投资、汇率、报表、预算、目标与同步链路。本文是代码导航与业务口径说明，不是会计准则或财务建议。</p>
+  </header>
+  <div class="shell">
+    <nav aria-label="章节目录">
+      <strong>目录</strong>
+      <a href="#overview">1 · 全局视图</a>
+      <a href="#account">2 · 家庭与账户</a>
+      <a href="#entry">3 · 流水与正负号</a>
+      <a href="#transfer">4 · 转账与拆分</a>
+      <a href="#balance">5 · 余额与估值</a>
+      <a href="#investment">6 · 投资与持仓</a>
+      <a href="#fx">7 · 币种与汇率</a>
+      <a href="#report">8 · 财务报表</a>
+      <a href="#budget">9 · 预算</a>
+      <a href="#goal">10 · 储蓄目标</a>
+      <a href="#sync">11 · 导入与同步</a>
+      <a href="#invariants">12 · 不变量与排查</a>
+    </nav>
+    <main id="content">
+      <section id="overview">
+        <h2>1 · 全局视图</h2>
+        <p class="lead">Sure 将“发生了什么”记录为 <code>Entry</code>，将“某日值多少”物化为 <code>Balance</code> / <code>Holding</code>；报表、预算与目标再从这些数据选择各自的口径。它们不是同一张总账的不同名称。</p>
+        <figure class="diagram">
+          <pre class="mermaid">flowchart LR
+  Family[Family 家庭] --> Account[Account 账户]
+  Account --> Type[accountable 账户类型]
+  Account --> Entry[Entry 日期/金额/币种]
+  Entry --> Transaction[Transaction 收支]
+  Entry --> Valuation[Valuation 绝对估值]
+  Entry --> Trade[Trade 证券交易]
+  Transaction --> Transfer[Transfer 两笔配对]
+  Trade --> Security[Security 证券]
+  Account --> Holding[Holding 每日持仓]
+  Holding --> Security
+  Account --> Balance[Balance 每日余额]
+  Account --> GoalAccount[GoalAccount 目标资金连接]
+  GoalAccount --> Goal[Goal 储蓄目标]
+  Family --> Budget[Budget 期间预算]
+  Budget --> BudgetCategory[BudgetCategory 分类额度]</pre>
+          <figcaption>概念关系图；箭头表示领域关联，不代表数据库外键方向或计算顺序。</figcaption>
+        </figure>
+        <div class="cards">
+          <div class="card"><strong>事实层</strong><p>账户、流水、证券价格、提供方快照与用户输入。</p></div>
+          <div class="card"><strong>物化层</strong><p>每日余额与持仓，方便图表和历史查询。</p></div>
+          <div class="card"><strong>解释层</strong><p>净资产、收支、预算、目标进度，各自有过滤规则。</p></div>
+        </div>
+        <p class="note">全文金额公式默认先在单一币种中计算。跨币种汇总必须按对应日期转换；不能直接相加不同币种的数值。</p>
+        <p class="sources">源码：<a href="../app/models/family.rb">Family</a><a href="../app/models/account.rb">Account</a><a href="../app/models/entry.rb">Entry</a><a href="../app/models/balance.rb">Balance</a></p>
+      </section>
+
+      <section id="account">
+        <h2>2 · 家庭、账户、权限边界</h2>
+        <p><code>Family</code> 是金融数据的租户边界，拥有账户、分类、预算、目标、导入等集合。<code>Account</code> 属于家庭，可由某位 <code>User</code> 拥有，并可通过 <code>AccountShare</code> 共享。读权限、写权限与“纳入个人财务计算”是不同条件：<code>accessible_by</code>、<code>writable_by</code>、<code>included_in_finances_for</code> 不能互换。</p>
+        <div class="table-wrap"><table><thead><tr><th>账户类型 <code>accountable_type</code></th><th>分类</th><th>余额组件 <code>balance_type</code></th><th>核心理解</th></tr></thead><tbody>
+          <tr><td>Depository</td><td>资产</td><td>cash</td><td>银行、现金类账户；余额直接体现可用现金。</td></tr>
+          <tr><td>Investment、Crypto</td><td>资产</td><td>investment</td><td>账户总值由现金与证券/币种持仓组成。</td></tr>
+          <tr><td>Property、Vehicle、OtherAsset</td><td>资产</td><td>non_cash</td><td>以非现金估值为主。</td></tr>
+          <tr><td>CreditCard</td><td>负债</td><td>cash</td><td>以负债余额解释流水，净资产中减去。</td></tr>
+          <tr><td>Loan、OtherLiability</td><td>负债</td><td>non_cash</td><td>以债务本金/估值为主。</td></tr>
+        </tbody></table></div>
+        <p>类型由 <code>Account</code> 的 delegated type <code>accountable</code> 指向具体模型。<code>classification</code> 区分资产与负债；<code>balance_type</code> 则决定余额计算分量。<code>balance</code> 与 <code>cash_balance</code> 是账户当前值，每日历史在 <code>balances</code> 中。账户状态中，<code>draft</code> 和 <code>active</code> 属于 <code>visible</code>；<code>exclude_from_reports</code> 控制报表抑制，并不删除交易。</p>
+        <p class="sources">源码：<a href="../app/models/concerns/accountable.rb">Accountable</a><a href="../app/models/account.rb">Account</a><a href="../app/models/account_share.rb">AccountShare</a><a href="../app/models/family.rb">Family</a></p>
+      </section>
+
+      <section id="entry">
+        <h2>3 · 流水模型与金额正负号</h2>
+        <p><code>Entry</code> 保存账户、日期、名称、金额、币种，以及 delegated type <code>entryable</code>。目前有三种：<code>Transaction</code>（现金活动、分类、商户、标签）、<code>Valuation</code>（绝对估值/锚点）、<code>Trade</code>（证券数量与价格）。一笔交易的金融日期和金额在 <code>Entry</code>，不是 <code>Transaction</code> 自身。</p>
+        <div class="table-wrap"><table><thead><tr><th><code>Entry.amount</code></th><th>资产账户</th><th>负债账户</th><th>报表常规解释</th></tr></thead><tbody>
+          <tr><td>负数，如 −100</td><td>价值增加 100，通常是流入</td><td>债务减少 100</td><td>普通交易通常计收入；特殊转账 kind 另论</td></tr>
+          <tr><td>正数，如 +100</td><td>价值减少 100，通常是流出</td><td>债务增加 100</td><td>普通交易通常计支出</td></tr>
+          <tr><td>估值金额</td><td colspan="3">代表“这一天的绝对账户价值”，不是一次现金流；不能直接套用收支符号解释。</td></tr>
+        </tbody></table></div>
+        <p>公式化地说，正向计算时资产的流水增量是 <code>−Σ Entry.amount</code>，负债是 <code>+Σ Entry.amount</code>。对 <code>Valuation</code> 不走普通加总路线，而在该日期重置到指定绝对值。实际余额计算还要区分现金、非现金、持仓与市场变动。</p>
+        <p><code>Transaction.kind</code> 包含 <code>standard</code>、<code>funds_movement</code>、<code>cc_payment</code>、<code>loan_payment</code>、<code>one_time</code>、<code>investment_contribution</code>。<code>one_time</code> 可分类但不进入预算分析；<code>loan_payment</code> 和 <code>investment_contribution</code> 虽属转账，仍计入预算支出。提供方的待入账标记放在 <code>Transaction.extra[provider][pending]</code>，分析默认排除待入账交易。</p>
+        <p>拆分交易的父 <code>Entry</code> 与子 <code>Entry</code> 分开处理，统计时应排除父项以免重复。<code>Entry.excluded</code>、对账状态与用户保护字段又是不同维度，不能把“排除统计”理解为“删除交易”。</p>
+        <p class="sources">源码：<a href="../app/models/entry.rb">Entry</a><a href="../app/models/entryable.rb">Entryable</a><a href="../app/models/transaction.rb">Transaction</a><a href="../app/models/transaction/splittable.rb">Splittable</a><a href="../app/models/balance/forward_calculator.rb">ForwardCalculator</a></p>
+      </section>
+
+      <section id="transfer">
+        <h2>4 · 转账是两笔交易的配对</h2>
+        <p><code>Transfer</code> 连接流出交易和流入交易，不是第三笔现金流水。源账户对应正数 <code>Entry</code>，目标账户对应负数 <code>Entry</code>；两端须不同账户、同一家庭。同币种时两端金额绝对值必须完全相等；异币种仍须一正一负，金额不做原值相等校验。</p>
+        <pre><code>储蓄账户转入 100：来源 Entry.amount = +100
+目标账户收到 100：目标 Entry.amount = −100
+家庭内现金净变化（同币种、无费用）= 0</code></pre>
+        <p>待确认配对的日期差上限为 4 天，已确认转账为 30 天。目标账户类型决定默认 kind：贷款为 <code>loan_payment</code>，信用卡/其他负债为 <code>cc_payment</code>，投资/加密账户为 <code>investment_contribution</code>，其余为 <code>funds_movement</code>。转账手续费另有 fee transaction，不应被两端金额差偷偷吞掉。</p>
+        <p class="note warning">“家庭内转账不改变净资产”和“预算不计支出”不是等价命题。投资转入、贷款还款是内部资金移动，但预算/收支报表将其视作现金流出。</p>
+        <p class="sources">源码：<a href="../app/models/transfer.rb">Transfer</a><a href="../app/models/transfer/creator.rb">Transfer::Creator</a><a href="../app/models/family/auto_transfer_matchable.rb">AutoTransferMatchable</a><a href="../app/models/transaction.rb">Transaction</a></p>
+      </section>
+
+      <section id="balance">
+        <h2>5 · 每日余额、估值锚点与同步策略</h2>
+        <p><code>Balance</code> 是每账户、日期、币种的每日物化结果，保留日初/日末现金与非现金、流入/流出、调整和市场变动。<code>Account.balance</code> / <code>cash_balance</code> 是账户当前摘要；不要把它们当作完整历史。<code>Balance::Materializer</code> 先物化持仓，再计算余额，批量 upsert，并清理过期的历史行。</p>
+        <figure class="diagram"><pre class="mermaid">flowchart LR
+  A[开账锚点/上一日余额] --> C[每日现金与非现金计算]
+  E[Transaction 与 Trade 的 Entry] --> C
+  V[当日 Valuation] --> C
+  P[证券价格 + 持仓] --> H[Holding::Materializer]
+  H --> C
+  C --> B[Balance 每日行]
+  B --> S[Account 当前 balance/cash_balance]
+  B --> R[净资产历史图]
+  H --> I[投资组合视图]</pre><figcaption>手工账户通常正向推算；已连接账户通常采用反向策略。估值在对应日期覆盖推算值。</figcaption></figure>
+        <p>现金账户的流水主要影响现金分量；房产等非现金账户以估值调整非现金分量；投资账户总值由现金余额与持仓价值组成。正向计算可从开账锚点或前一日物化余额开始；若涉及多币种、外币家庭币种，或前一日存在非现金分量，增量优化可能回退为全量重算。已连接账户由提供方余额/持仓驱动，通常采用反向计算。特殊提供方还可能在物化后覆盖历史余额。</p>
+        <p><code>Valuation.kind</code> 有 <code>opening_anchor</code>、<code>current_anchor</code> 与 <code>reconciliation</code>。同账户同一天最多一条 Valuation；它记录“该日余额是多少”，因此不会被收入报表当作一笔所得。历史数据变动、对账、价格补齐都可能使每日物化值重算。</p>
+        <p class="sources">源码：<a href="../app/models/balance.rb">Balance</a><a href="../app/models/balance/materializer.rb">Balance::Materializer</a><a href="../app/models/balance/base_calculator.rb">BaseCalculator</a><a href="../app/models/balance/forward_calculator.rb">ForwardCalculator</a><a href="../app/models/balance/reverse_calculator.rb">ReverseCalculator</a><a href="../app/models/valuation.rb">Valuation</a></p>
+      </section>
+
+      <section id="investment">
+        <h2>6 · 证券、交易、持仓与收益</h2>
+        <p><code>Security</code> 描述证券身份、ticker、交易所与价格提供方；<code>Security::Price</code> 是按日期的行情。<code>Trade</code> 通过 <code>Entry</code> 落在账户时间线上，<code>qty &gt; 0</code> 为买入，<code>qty &lt; 0</code> 为卖出；价格、手续费和币种在 <code>Trade</code>。<code>Holding</code> 是某账户、某证券、某日期、某币种的数量/价格/金额快照，不等于逐笔交易。</p>
+        <div class="table-wrap"><table><thead><tr><th>量</th><th>含义与近似公式</th><th>来源/注意</th></tr></thead><tbody>
+          <tr><td>持仓市值</td><td><code>qty × price ≈ amount</code></td><td>以物化持仓或提供方快照为准；价格和金额均有币种。</td></tr>
+          <tr><td>账户总值</td><td><code>现金分量 + 持仓分量</code></td><td>投资/加密账户；跨币种持仓先换算。</td></tr>
+          <tr><td>成本基础</td><td>单位成本 <code>cost_basis</code>；可来自手工、交易计算或提供方</td><td>优先级：手工 &gt; 计算 &gt; 提供方；锁定的手工值不会被同步覆盖。</td></tr>
+          <tr><td>未实现盈亏</td><td>当前市值与成本的差</td><td>无行情或无法确定成本时不应伪造收益。</td></tr>
+          <tr><td>已实现盈亏</td><td>卖出所得与卖出时成本基础的差</td><td>仅对真正处置计算；<code>Transfer</code>、<code>Sweep In/Out</code> 不视为卖出实现。</td></tr>
+        </tbody></table></div>
+        <p>提供方持仓快照优先于同日同证券/币种的计算结果；物化器保留必要的历史计算行，避免快照之间的图表断裂。<code>Security.cash_for(account, currency: ...)</code> 可为非主币种现金生成合成 cash security。证券间 <code>Exchange</code> 不一律视作内部无收益移动，因为它可能构成资产处置。</p>
+        <p class="note warning">成本基础的“未知”不等于 0。外部转入持仓可能没有可推导买入成本；此时收益应保持未知，而非显示虚假的利润。</p>
+        <p class="sources">源码：<a href="../app/models/security.rb">Security</a><a href="../app/models/security/price.rb">Security::Price</a><a href="../app/models/trade.rb">Trade</a><a href="../app/models/holding.rb">Holding</a><a href="../app/models/holding/materializer.rb">Holding::Materializer</a><a href="../app/models/holding/cost_basis_reconciler.rb">CostBasisReconciler</a></p>
+      </section>
+
+      <section id="fx">
+        <h2>7 · 币种、汇率与换算边界</h2>
+        <p><code>Account</code>、<code>Entry</code>、<code>Balance</code>、<code>Holding</code> 都带币种；家庭有展示/汇总币种。<code>ExchangeRate</code> 以 <code>from_currency</code>、<code>to_currency</code>、<code>date</code> 唯一确定一条汇率。金额对象由 <code>Monetizable#monetize</code> 生成 <code>Money</code> 包装；包装不代表可以无条件跨币种相加。</p>
+        <pre><code>家庭币种金额 = 原币金额 × 当日 from → family 汇率
+例：某日 100 EUR，EUR→USD = 1.10，则展示为 110 USD</code></pre>
+        <p>收支 SQL 在交易日期连接汇率；缺失时该查询使用 <code>COALESCE(rate, 1)</code>。余额计算可能因后来补齐汇率而全量重算。资产负债表使用批量汇率转换账户当前余额。<code>Transaction.extra</code> / <code>Trade.extra</code> 也可保存交易本身的汇率元数据，这与全局每日 <code>ExchangeRate</code> 表是不同概念。</p>
+        <p class="note warning">缺失汇率的回退值 1 是技术兜底，不表示实际汇率为 1。排查跨币种异常时，应先确认日期、源/目标币种与汇率是否存在。</p>
+        <p class="sources">源码：<a href="../app/models/exchange_rate.rb">ExchangeRate</a><a href="../app/models/exchange_rate/provided.rb">ExchangeRate::Provided</a><a href="../app/models/concerns/monetizable.rb">Monetizable</a><a href="../app/models/income_statement/scoped_transactions_query.rb">ScopedTransactionsQuery</a><a href="../app/models/balance_sheet/account_totals.rb">AccountTotals</a></p>
+      </section>
+
+      <section id="report">
+        <h2>8 · 净资产表与收支表：两种不同视角</h2>
+        <h3>资产负债表 <code>BalanceSheet</code></h3>
+        <p>按家庭币种转换账户当前余额后，<code>净资产 = 资产总额 − 负债总额</code>。账户分组按资产/负债及 accountable 类型展示；历史净资产由每日余额序列构建。可见账户不一定计入总额：还须满足用户的 <code>included_in_finances</code>，且未设置 <code>exclude_from_reports</code>。</p>
+        <h3>收支表 <code>IncomeStatement</code></h3>
+        <p>从报告期内 <code>Transaction</code> 出发，不直接对比两个余额快照。默认排除待入账、显式 excluded、拆分父项、非可见/不纳入报表账户、税惠账户及特定内部投资活动；并依交易 kind 排除 <code>funds_movement</code>、<code>cc_payment</code>、<code>one_time</code>。<code>loan_payment</code>、<code>investment_contribution</code> 特别归类为支出，即使其流水金额是负数。退款可在分类净额中抵减支出。</p>
+        <p>因此“账户余额增长 100”不必然是“本月收入 100”：它可能来自汇率、证券涨价、估值重置、账户间转账或提供方更正。反过来，投资转入可能在预算中计支出，但家庭净资产仅在账户间移动。</p>
+        <p class="sources">源码：<a href="../app/models/balance_sheet.rb">BalanceSheet</a><a href="../app/models/balance_sheet/classification_group.rb">ClassificationGroup</a><a href="../app/models/balance_sheet/net_worth_series_builder.rb">NetWorthSeriesBuilder</a><a href="../app/models/income_statement.rb">IncomeStatement</a><a href="../app/models/income_statement/scoped_transactions_query.rb">ScopedTransactionsQuery</a></p>
+      </section>
+
+      <section id="budget">
+        <h2>9 · 预算：计划、实际与可用现金分开</h2>
+        <p><code>Budget</code> 属于家庭，通常对应一个期间；个人预算可指定 <code>user</code>，只看所有者账户，家庭预算则按当前查看者可访问账户形成视图。<code>BudgetCategory</code> 连接预算与分类，保存该分类的计划额度，并支持父子分类与结转。</p>
+        <div class="table-wrap"><table><thead><tr><th>指标</th><th>计算口径</th></tr></thead><tbody>
+          <tr><td>计划待分配 <code>available_to_allocate</code></td><td><code>budgeted_spending − allocated_spending</code>；allocated 只加总父分类，避免子分类重复。</td></tr>
+          <tr><td>预算剩余 <code>available_to_spend</code></td><td><code>budgeted_spending − actual_spending</code>；实际值基于期间收支净分类额。</td></tr>
+          <tr><td>现金可用 <code>available_cash</code></td><td>可见且纳入报表的 Depository 余额换算后求和；不含投资账户内现金。</td></tr>
+          <tr><td>目标预留 <code>earmarked_for_goals</code></td><td>仅计算上述现金账户中，被未释放目标占用的份额。</td></tr>
+          <tr><td>真正空闲现金 <code>free_cash</code></td><td><code>max(available_cash − earmarked_for_goals, 0)</code>。</td></tr>
+        </tbody></table></div>
+        <p>现金可用三项是预算旁边的“现有资金”视角，不参与计划分配公式。分类余额还可能包含上月结转；独立子分类与继承父额度的子分类用不同算法，不能一律用 <code>额度 − 本月支出</code>。预算期也可受家庭自定义月起始日影响。</p>
+        <p class="sources">源码：<a href="../app/models/budget.rb">Budget</a><a href="../app/models/budget_category.rb">BudgetCategory</a><a href="../app/models/budget/rollover_calculator.rb">RolloverCalculator</a><a href="../app/models/income_statement.rb">IncomeStatement</a></p>
+      </section>
+
+      <section id="goal">
+        <h2>10 · 储蓄目标：账户资金的“认领”，不是另一份现金</h2>
+        <p><code>Goal</code> 通过 <code>GoalAccount</code> 连接可资助账户；当前代码允许 Depository 与 Investment。目标可认领账户的固定 <code>allocated_amount</code>，也可认领扣除其他目标预留后的剩余余额；固定认领超出可用基数时按比例缩减，避免重复计入。目标币种与账户币种必须相容。进度基数可选账户市值或“净投入”：后者从当前余额扣除累计市场涨跌并以零为下限，因此不一定等于实时市值。</p>
+        <div class="table-wrap"><table><thead><tr><th>指标</th><th>逻辑</th></tr></thead><tbody>
+          <tr><td><code>current_balance</code></td><td>匹配币种的关联账户 backing 之和（依市值/净投入基数及认领份额）；如已记录完成金额，闭合目标可使用冻结值。</td></tr>
+          <tr><td><code>progress_amount</code></td><td><code>current_balance + consumed_amount</code>；已为目标实际花掉的钱仍算已达成。</td></tr>
+          <tr><td><code>remaining_amount</code></td><td><code>max(target_amount − current_balance − consumed_amount, 0)</code>。</td></tr>
+          <tr><td><code>monthly_target_amount</code></td><td>剩余金额除以距截止日期的天数/30，向上保留两位；无截止日期则无月目标。</td></tr>
+          <tr><td><code>pace</code></td><td>关联账户近 90 天净流入 ÷ 3，排除被标记排除及待入账影响；是整账户流速，并非每目标独占份额。</td></tr>
+        </tbody></table></div>
+        <p><code>GoalPledge</code> 表示“打算储蓄”的承诺，可匹配真实转账或估值变化，有 open/matched/cancelled/expired 状态；它本身不新建现金，也不直接改变账户余额。目标还有一次性/维持型、固定额/按月支出倍数目标等口径。目标生命周期状态与 UI 的进度状态（如 on track/behind/funded）应分开理解。</p>
+        <p class="note">示例：A 储蓄账户余额 10,000，其中目标甲固定认领 3,000；若目标乙认领该账户剩余，则最多由剩余 7,000 支持，而不是再把 10,000 全部计一次。</p>
+        <p class="sources">源码：<a href="../app/models/goal.rb">Goal</a><a href="../app/models/goal_account.rb">GoalAccount</a><a href="../app/models/goal_pledge.rb">GoalPledge</a><a href="../app/models/goal_pledge/reconciler.rb">Pledge::Reconciler</a><a href="./llm-guides/goals.md">目标指南</a></p>
+      </section>
+
+      <section id="sync">
+        <h2>11 · 导入、提供方与物化链路</h2>
+        <p>手工录入、文件导入和外部提供方都应落到同一核心模型。<code>AccountProvider</code> 连接 Sure 账户与具体提供方账户，适配器负责转换外部数据；导入来源与外部 ID 用于去重和追踪。家庭同步先调度各提供方 item 与手工账户的同步，完成后做家庭级自动转账匹配与规则应用。</p>
+        <figure class="diagram"><pre class="mermaid">flowchart LR
+  Source[手工/文件/银行/券商/链上] --> Adapter[Importer / Provider Adapter]
+  Adapter --> Core[Account + Entry + Provider Snapshot]
+  Core --> Market[补齐汇率与证券价格]
+  Market --> Holdings[物化 Holding]
+  Holdings --> Balances[物化 Balance]
+  Balances --> Match[自动匹配 Transfer]
+  Match --> Rules[分类/商户规则]
+  Rules --> Views[报表/预算/目标/图表]</pre><figcaption>这是领域数据流，不保证所有提供方严格按相同时间顺序执行；具体由各 syncer/processor 控制。</figcaption></figure>
+        <p>账户同步根据是否连接提供方选择正向或反向余额策略；市场数据导入失败时有降级逻辑。提供方待入账交易以命名空间 JSON 标记，正常统计默认先排除；长期未转正的 pending 项可被自动排除。来自提供方的成本基础、持仓、交易汇率等元数据要保留来源，不能把“提供方值”误当作用户手工确认值。</p>
+        <p class="sources">源码：<a href="../app/models/account_provider.rb">AccountProvider</a><a href="../app/models/account/provider_import_adapter.rb">ProviderImportAdapter</a><a href="../app/models/account/syncer.rb">Account::Syncer</a><a href="../app/models/family/syncer.rb">Family::Syncer</a><a href="../app/models/entry.rb">Entry</a><a href="./llm-guides/providers.md">Provider 指南</a></p>
+      </section>
+
+      <section id="invariants">
+        <h2>12 · 关键不变量与排查顺序</h2>
+        <div class="table-wrap"><table><thead><tr><th>看到的问题</th><th>优先检查</th></tr></thead><tbody>
+          <tr><td>净资产与流水收支对不上</td><td>先区分估值/市场变动与真实交易，再查转账、负债方向、账户报告过滤、汇率日期。</td></tr>
+          <tr><td>预算和交易列表不同</td><td>检查 kind、pending、excluded、拆分父项、税惠账户、个人/家庭预算的账户范围。</td></tr>
+          <tr><td>投资账户价值异常</td><td>检查现金分量、持仓快照日期、价格币种、合成 cash security、成本基础来源及同步策略。</td></tr>
+          <tr><td>目标进度大于实际可用资金</td><td>检查多目标共享账户的固定认领、whole-account 剩余份额、币种一致性及已消费金额。</td></tr>
+          <tr><td>历史图与当前余额不同</td><td>检查锚点/对账日、物化是否完成、提供方覆盖、缺失行情/汇率与过滤的账户状态。</td></tr>
+        </tbody></table></div>
+        <p>定位计算问题时先锁定 <strong>家庭 → 用户权限 → 账户 → 日期 → 币种 → 数据来源</strong>，再比较 <code>Entry</code>、<code>Holding</code>、<code>Balance</code> 与报表过滤条件。不要仅凭 UI 展示金额反推底层流水，更不要把估值、转账、证券涨跌全部归为收入。</p>
+        <p class="sources">相关入口：<a href="../app/models/account.rb">Account</a><a href="../app/models/entry.rb">Entry</a><a href="../app/models/balance.rb">Balance</a><a href="../app/models/income_statement.rb">IncomeStatement</a><a href="../app/models/goal.rb">Goal</a></p>
+      </section>
+    </main>
+  </div>
+  <footer>基于仓库源码整理 · 2026-09-25 · Mermaid 渲染需要网络；离线时图表保留可读源文本。</footer>
+  <script type="module">
+    try {
+      const { default: mermaid } = await import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs");
+      mermaid.initialize({ startOnLoad: false, theme: "base", securityLevel: "strict", flowchart: { useMaxWidth: true } });
+      await mermaid.run({ querySelector: ".mermaid" });
+    } catch (error) {
+      console.info("Mermaid unavailable; diagram source remains visible.", error);
+    }
+  </script>
+</body>
+</html>

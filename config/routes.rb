@@ -434,6 +434,7 @@ Rails.application.routes.draw do
       post :cancel
     end
     resource :hosting, only: %i[show update] do
+      get :twelve_data_usage, on: :collection
       delete :clear_cache, on: :collection
       delete :reset_market_data, on: :collection
       delete :disconnect_external_assistant, on: :collection

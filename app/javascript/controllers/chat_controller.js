@@ -23,6 +23,17 @@ export default class extends Controller {
     this.#startUndeliveredWatchdog();
   }
 
+  rememberInputFocusAfterSubmit() {
+    this.focusInputAfterSubmit = true;
+  }
+
+  inputTargetConnected(input) {
+    if (!this.focusInputAfterSubmit) return;
+
+    this.focusInputAfterSubmit = false;
+    input.focus({ preventScroll: true });
+  }
+
   disconnect() {
     if (this.messagesObserver) {
       this.messagesObserver.disconnect();

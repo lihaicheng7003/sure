@@ -17,7 +17,7 @@ class Settings::HostingsController < ApplicationController
   guard_feature unless: -> { self_hosted? }
 
   before_action :ensure_admin, only: [ :update, :clear_cache, :disconnect_external_assistant ]
-  before_action :ensure_instance_settings_manager, only: [ :update, :disconnect_external_assistant ]
+  before_action :ensure_instance_settings_manager, only: [ :update, :disconnect_external_assistant, :twelve_data_usage ]
   before_action :ensure_super_admin_for_onboarding, only: :update
   before_action :ensure_super_admin, only: :reset_market_data
 
@@ -43,13 +43,6 @@ class Settings::HostingsController < ApplicationController
     @show_tinkoff_invest_settings = tinkoff_invest_checked || enabled_securities.include?("moex_public") || tinkoff_invest_configured
     @tinkoff_invest_moex_only = @show_tinkoff_invest_settings && !tinkoff_invest_checked
 
-    # Only fetch provider data if we're showing the section
-    if @show_twelve_data_settings
-      twelve_data_provider = Provider::Registry.get_provider(:twelve_data)
-      @twelve_data_usage = twelve_data_provider&.usage
-      @plan_restricted_securities = Current.family.securities_with_plan_restrictions(provider: "TwelveData")
-    end
-
     if @show_yahoo_finance_settings
       @yahoo_finance_provider = Provider::Registry.get_provider(:yahoo_finance)
       @yahoo_finance_health_status = @yahoo_finance_provider&.health_status || :unknown
@@ -64,6 +57,13 @@ class Settings::HostingsController < ApplicationController
     @terrascoutx_usage = Provider::Registry.get_provider(:terrascoutx)&.usage
 
     load_external_assistant_models
+  end
+
+  def twelve_data_usage
+    @twelve_data_usage = Provider::Registry.get_provider(:twelve_data)&.usage
+    @plan_restricted_securities = Current.family.securities_with_plan_restrictions(provider: "TwelveData")
+
+    render partial: "settings/hostings/twelve_data_usage"
   end
 
   def update
@@ -537,7 +537,7 @@ class Settings::HostingsController < ApplicationController
     # Everything under params[:setting] is stored in the global Setting and
     # applies to every family; params[:family] only touches Current.family.
     def ensure_instance_settings_manager
-      return unless action_name == "disconnect_external_assistant" || params.key?(:setting)
+      return if action_name == "update" && !params.key?(:setting)
       redirect_to settings_hosting_path, alert: t(".not_authorized") unless Current.user.manages_instance_settings?
     end
 

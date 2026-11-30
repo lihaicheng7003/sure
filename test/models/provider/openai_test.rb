@@ -8,6 +8,24 @@ class Provider::OpenaiTest < ActiveSupport::TestCase
     @subject_model = "gpt-4.1"
   end
 
+  test "generic chat preserves separate tool rounds and reasoning content" do
+    results = [
+      { round: 1, call_id: "first", name: "get_accounts", arguments: "{}", output: { count: 2 }, reasoning_content: "first reasoning" },
+      { round: 2, call_id: "second", name: "get_holdings", arguments: "{}", output: { count: 3 }, assistant_content: "Checking positions", reasoning_content: "second reasoning" }
+    ]
+
+    messages = @subject.send(:build_generic_messages, prompt: "Evaluate portfolio", function_results: results)
+
+    assert_equal %w[user assistant tool assistant tool], messages.map { |message| message[:role] }
+    assert_equal "first reasoning", messages[1][:reasoning_content]
+    assert_equal "second reasoning", messages[3][:reasoning_content]
+    assert_equal "Checking positions", messages[3][:content]
+    assert_equal [ "first" ], messages[1][:tool_calls].map { |call| call[:id] }
+    assert_equal [ "second" ], messages[3][:tool_calls].map { |call| call[:id] }
+    assert_equal "first", messages[2][:tool_call_id]
+    assert_equal "second", messages[4][:tool_call_id]
+  end
+
   %w[gpt-6-sol gpt-6.1-sol].each do |model|
     test "builtin assistant resolves #{model} to the native Responses provider" do
       with_env_overrides(

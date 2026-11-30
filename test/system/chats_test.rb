@@ -6,6 +6,31 @@ class ChatsTest < ApplicationSystemTestCase
     login_as(@user)
   end
 
+  test "keeps the chat input focused after sending another message" do
+    with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
+      chat = @user.chats.first
+      @user.update!(ai_enabled: true, last_viewed_chat: chat)
+
+      visit root_url
+
+      Chat.any_instance.expects(:ask_assistant_later).once
+
+      within "#chat-container" do
+        fill_in "message[content]", with: "What changed this month?"
+        find("#chat-form textarea").send_keys(:enter)
+
+        assert_text "What changed this month?"
+        assert_selector "#chat-form textarea:focus"
+        page.driver.browser.action.send_keys("My next question").perform
+        assert_selector "turbo-cable-stream-source[connected]", visible: :all
+        chat.messages.create!(type: "AssistantMessage", content: "Here is the monthly summary.", ai_model: "gpt-4.1")
+        assert_text "Here is the monthly summary."
+        assert_selector "#chat-form textarea:focus"
+        assert_field "message[content]", with: "My next question"
+      end
+    end
+  end
+
   test "sidebar shows consent if ai is disabled for user" do
     @user.update!(ai_enabled: false)
 
@@ -144,6 +169,7 @@ class ChatsTest < ApplicationSystemTestCase
       end
 
       assert_text "Can you help with my finances?"
+      assert_selector "#chat-form textarea:focus"
 
       find("#chat-nav-back").click
 

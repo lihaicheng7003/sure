@@ -23,3 +23,10 @@ Rails.application.config.filter_parameters += [
   # credential_id and has_*_credentials, and :events any key containing "events".
   /\A(publisher_)?credential\z/i, /\Aevents\z/i, /\Aconsent\z/i, /\Abooked_balance\z/i
 ]
+
+# Rails parameter filtering does not apply to the HTTP headers captured by
+# Logtail's Rack middleware. Never send bearer credentials or session cookies
+# to the log collector (including Set-Cookie response headers).
+Logtail::Integrations::Rack::HTTPEvents.http_header_filters = %w[
+  Authorization Proxy-Authorization Cookie Set-Cookie X-Api-Key X-Csrf-Token
+]

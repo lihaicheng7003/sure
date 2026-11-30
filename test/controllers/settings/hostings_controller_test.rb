@@ -154,11 +154,48 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should get edit when self hosting is enabled" do
-    @provider.expects(:usage).returns(@usage_response)
+    @provider.expects(:usage).never
 
     with_self_hosting do
       get settings_hosting_url
       assert_response :success
+      assert_select "turbo-frame#twelve_data_usage[src=?]", twelve_data_usage_settings_hosting_path
+    end
+  end
+
+  test "only an instance settings manager can load the provider usage frame" do
+    sign_in users(:family_member)
+    @provider.expects(:usage).never
+    with_self_hosting do
+      get twelve_data_usage_settings_hosting_url
+      assert_redirected_to settings_hosting_path
+    end
+  end
+
+  test "loads TwelveData usage separately from the settings page" do
+    @provider.expects(:usage).returns(provider_success_response(
+      OpenStruct.new(used: 10, limit: 100, utilization: 10, plan: "free")
+    ))
+
+    with_self_hosting do
+      get twelve_data_usage_settings_hosting_url
+
+      assert_response :success
+      assert_select "turbo-frame#twelve_data_usage"
+      assert_includes response.body, "10"
+      assert_includes response.body, "free"
+    end
+  end
+
+  test "shows a warning when TwelveData usage cannot be loaded" do
+    @provider.expects(:usage).returns(provider_error_response(StandardError.new("unavailable")))
+
+    with_self_hosting do
+      get twelve_data_usage_settings_hosting_url
+
+      assert_response :success
+      assert_select "turbo-frame#twelve_data_usage"
+      assert_includes response.body, "Could not load Twelve Data usage"
     end
   end
 
@@ -168,20 +205,20 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     ))
 
     with_self_hosting do
-      get settings_hosting_url
+      get twelve_data_usage_settings_hosting_url
 
       assert_response :success
-      bar = css_select("div.w-52.bg-surface-inset > div.bg-green-500").sole
+      bar = css_select("div.w-52.bg-surface-inset > div.bg-success").sole
       assert_equal "width: 100%;", bar["style"]
     end
   end
 
   test "keeps the Twelve Data usage bar at the utilization when usage is within the daily limit" do
     with_self_hosting do
-      get settings_hosting_url
+      get twelve_data_usage_settings_hosting_url
 
       assert_response :success
-      bar = css_select("div.w-52.bg-surface-inset > div.bg-green-500").sole
+      bar = css_select("div.w-52.bg-surface-inset > div.bg-success").sole
       assert_equal "width: 10%;", bar["style"]
     end
   end
@@ -192,10 +229,10 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     ))
 
     with_self_hosting do
-      get settings_hosting_url
+      get twelve_data_usage_settings_hosting_url
 
       assert_response :success
-      bar = css_select("div.w-52.bg-surface-inset > div.bg-green-500").sole
+      bar = css_select("div.w-52.bg-surface-inset > div.bg-success").sole
       assert_equal "width: 2%;", bar["style"]
     end
   end
