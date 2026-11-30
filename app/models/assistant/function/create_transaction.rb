@@ -1,4 +1,6 @@
 class Assistant::Function::CreateTransaction < Assistant::Function
+  include Assistant::TransactionConfirmation
+
   NATURES = %w[income expense inflow outflow].freeze
 
   class << self
@@ -10,10 +12,9 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       <<~INSTRUCTIONS
         Creates one transaction in an account the user can write to.
 
-        Before calling this tool, show the user the account, date, positive amount,
-        income/expense direction, name, category, merchant, tags, and notes, then ask
-        for explicit confirmation. Call only after the user confirms, with confirmed
-        set to true.
+        In built-in chat, first call with confirmed false to display the exact
+        proposal. After the user confirms it, repeat those details with confirmed
+        true. External clients must present the same details before confirming.
 
         Use get_accounts first to obtain the account id. Use get_categories,
         get_merchants, and get_tags before referencing their ids. The amount must be
@@ -21,7 +22,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
         stored sign. This tool creates ordinary income and expense transactions, not
         transfers, trades, valuations, split transactions, or pending transactions.
 
-        Generate a fresh UUID for idempotency_key after confirmation and reuse that
+        Generate a fresh UUID for idempotency_key for each proposal and reuse that
         same UUID only when retrying the same transaction. Never reuse it for a
         different transaction. If the source supplies an external record ID,
         include external_id and its source label on the original call and retries.
@@ -97,26 +98,41 @@ class Assistant::Function::CreateTransaction < Assistant::Function
   end
 
   def call(params = {})
-    return error("confirmation_required", "Ask the user to confirm the transaction details before recording it.") unless params["confirmed"] == true
-    return error("confirmation_required", "The user must confirm a previously displayed transaction proposal in a separate message.") unless confirmed_in_chat?
-
     account_id = params["account_id"].to_s
     return error("invalid_account_id", "account_id must be a UUID from get_accounts.") unless valid_uuid?(account_id)
 
     account = family.accounts.writable_by(user).find_by(id: account_id)
     return error("account_not_found", "No account found with that ID that this user can write to.") unless account
 
-    idempotency_key = effective_idempotency_key(params, account_id)
+    idempotency_key = effective_idempotency_key(params, account.id)
     return error("invalid_idempotency_key", "idempotency_key must be a UUID.") unless valid_uuid?(idempotency_key)
 
     attributes = resolved_attributes(params)
     return attributes if error_response?(attributes)
 
-    if (existing_entry = account.entries.find_by(idempotency_key: idempotency_key))
-      return existing_result(existing_entry, attributes, params)
+    digest = transaction_digest([
+      account.id, account.currency, attributes[:date].iso8601, attributes[:amount].to_s("F"), attributes[:name],
+      params["notes"].to_s, attributes[:category]&.id, attributes[:merchant]&.id, attributes[:tag_ids],
+      attributes[:source], attributes[:external_id]
+    ])
+    confirmation = transaction_confirmation(params, digest) do
+      {
+        account: "#{account.name} (#{account.id})", date: attributes[:date].iso8601, name: attributes[:name],
+        amount: attributes[:amount].abs.to_s("F"), currency: account.currency,
+        nature: attributes[:amount].negative? ? "income" : "expense", notes: params["notes"],
+        category: attributes[:category]&.name, merchant: attributes[:merchant]&.name,
+        tags: family.tags.where(id: attributes[:tag_ids]).order(:name).pluck(:name),
+        source: attributes[:source], external_id: attributes[:external_id]
+      }.compact
+    end
+    return confirmation if confirmation
+
+    if (existing_entry = find_idempotent_entry(account, idempotency_key))
+      return existing_result(existing_entry, attributes, params, digest)
     end
 
     transaction = Transaction.new(
+      extra: { "assistant_create_request_digest" => digest },
       category: attributes[:category],
       merchant: attributes[:merchant]
     )
@@ -151,7 +167,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
     result
   rescue ActiveRecord::RecordNotUnique
     existing_entry = account&.entries&.find_by(idempotency_key: idempotency_key)
-    return existing_result(existing_entry, attributes, params) if existing_entry
+    return existing_result(existing_entry, attributes, params, digest) if existing_entry
 
     if attributes[:external_id] && account.entries.exists?(attributes.slice(:source, :external_id))
       return error("idempotency_conflict", "This external record already exists under another key.")
@@ -160,7 +176,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
   rescue ActiveRecord::RecordInvalid => e
     if e.record.errors.of_kind?(:external_id, :taken)
       existing_entry = account.entries.find_by(idempotency_key: idempotency_key)
-      return existing_result(existing_entry, attributes, params) if existing_entry
+      return existing_result(existing_entry, attributes, params, digest) if existing_entry
       return error("idempotency_conflict", "This external record already exists under another key.")
     end
     error("validation_failed", e.record.errors.full_messages.join("; "))
@@ -175,7 +191,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       return error("invalid_date", "date must be an ISO 8601 date (YYYY-MM-DD).") unless date
 
       amount = parse_amount(params["amount"])
-      return error("invalid_amount", "amount must be a finite number greater than zero.") unless amount&.positive?
+      return error("invalid_amount", "amount must be positive and fit the ledger precision.") unless amount
 
       nature = params["nature"].to_s.downcase
       return error("invalid_nature", "nature must be one of: #{NATURES.join(', ')}.") unless nature.in?(NATURES)
@@ -186,7 +202,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       merchant = resolve_merchant(params["merchant_id"])
       return merchant if error_response?(merchant)
 
-      tag_ids = Array(params["tag_ids"]).map(&:to_s).reject(&:blank?).uniq
+      tag_ids = Array(params["tag_ids"]).map { |id| id.to_s.downcase }.compact_blank.uniq.sort
       return error("invalid_tags", "One or more tag_ids do not belong to the user's family.") unless valid_tag_ids?(tag_ids)
 
       external_id = params["external_id"].to_s.strip.presence
@@ -214,7 +230,10 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       return nil if value.nil? || value.to_s.strip.empty?
 
       amount = BigDecimal(value.to_s)
-      amount if amount.finite?
+      return unless amount.finite? && amount.positive?
+
+      type = Entry.type_for_attribute("amount")
+      amount if amount < 10**(type.precision - type.scale) && type.cast(amount) == amount
     rescue ArgumentError, TypeError
       nil
     end
@@ -238,15 +257,24 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       tag_ids.all? { |id| valid_uuid?(id) } && family.tags.where(id: tag_ids).count == tag_ids.size
     end
 
-    def existing_result(entry, attributes, params)
+    def find_idempotent_entry(account, key)
+      account.entries.find_by(idempotency_key: key) ||
+        (!source_message && account.entries.where("LOWER(idempotency_key) = ?", key).first)
+    end
+
+    def existing_result(entry, attributes, params, digest)
       return error("idempotency_conflict", "idempotency_key is already used by a non-transaction entry.") unless entry.transaction?
-      return error("idempotency_conflict", "idempotency_key is already used for a different transaction.") unless same_transaction?(entry, attributes, params)
+      return error("idempotency_conflict", "idempotency_key is already used for a different transaction.") unless same_transaction?(entry, attributes, params, digest)
 
       success_result(entry.transaction, duplicate: true)
     end
 
-    def same_transaction?(entry, attributes, params)
+    def same_transaction?(entry, attributes, params, digest)
       transaction = entry.transaction
+      original = transaction.extra["assistant_create_request_digest"]
+      return original == digest if original
+
+      # Older receipts have only the ledger fields available for comparison.
 
       entry.name == attributes[:name] &&
         entry.date == attributes[:date] &&
@@ -265,32 +293,12 @@ class Assistant::Function::CreateTransaction < Assistant::Function
     # attempting two writes to the same account in that turn fails closed as an
     # idempotency conflict instead of silently duplicating money movements.
     def effective_idempotency_key(params, account_id)
-      return params["idempotency_key"].to_s unless source_message
+      return params["idempotency_key"].to_s.downcase unless source_message
 
       digest = Digest::SHA256.hexdigest("#{source_message.id}:create_transaction:#{account_id}").first(32)
       digest[12] = "5"
       digest[16] = ((digest[16].to_i(16) & 0x3) | 0x8).to_s(16)
       [ digest[0, 8], digest[8, 4], digest[12, 4], digest[16, 4], digest[20, 12] ].join("-")
-    end
-
-    def confirmed_in_chat?
-      return true unless source_message
-      return false unless explicit_confirmation?(source_message.content)
-
-      previous_message = source_message.chat.conversation_messages
-        .where(status: "complete")
-        .where("created_at < ?", source_message.created_at)
-        .ordered
-        .last
-
-      previous_message.is_a?(AssistantMessage)
-    end
-
-    def explicit_confirmation?(content)
-      normalized = content.to_s.strip
-      normalized.match?(
-        /\A(?:确认(?:以上|上述)?(?:创建|记录|交易|调整|执行)?|同意|执行|可以|好的?|是的?|yes|confirm|proceed|do it)[。！!.\s]*\z/i
-      )
     end
 
     def success_result(transaction, duplicate:)

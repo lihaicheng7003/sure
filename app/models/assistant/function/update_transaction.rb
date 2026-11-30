@@ -1,4 +1,6 @@
 class Assistant::Function::UpdateTransaction < Assistant::Function
+  include Assistant::TransactionConfirmation
+
   class << self
     def name
       "update_transaction"
@@ -14,8 +16,9 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
         This tool can update the transaction name, notes, category, merchant, and
         tags. It will not edit split child transactions directly.
 
-        Confirm the exact changes with the user before calling this tool. Call
-        only after confirmation, with confirmed set to true.
+        In built-in chat, call with confirmed false to display the proposed changes.
+        Repeat the same changes with confirmed true only after the user approves.
+        External clients must present the changes and obtain confirmation first.
       INSTRUCTIONS
     end
   end
@@ -62,9 +65,6 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
   end
 
   def call(params = {})
-    return error("confirmation_required", "Ask the user to confirm the exact changes before updating the transaction.") unless params["confirmed"] == true
-    return error("confirmation_required", "The user must confirm previously displayed changes in a separate message.") unless confirmed_in_chat?
-
     transaction = find_transaction(params["id"])
     return error("not_found", "Transaction with id '#{params["id"]}' not found.") unless transaction
 
@@ -77,11 +77,28 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
 
     tag_ids = nil
     if params.key?("tag_ids")
-      tag_ids = Array(params["tag_ids"]).map(&:to_s).reject(&:blank?)
+      tag_ids = Array(params["tag_ids"]).map { |id| id.to_s.downcase }.compact_blank.uniq.sort
       return error("invalid_tags", "One or more tag_ids do not belong to the user's family.") unless valid_tag_ids?(tag_ids)
     end
 
     return error("no_changes", "Provide at least one field to update.") if no_changes?(entry_attrs, params)
+
+    target = target_details(transaction)
+    digest = transaction_digest([ target, entry_attrs, tag_ids ])
+    confirmation = transaction_confirmation(params, digest) do
+      changes = {}
+      changes[:new_name] = entry_attrs[:name] if params.key?("name")
+      changes[:new_notes] = entry_attrs[:notes] if params.key?("notes")
+      if params.key?("category_id")
+        changes[:new_category] = family.categories.find_by(id: params["category_id"])&.name
+      end
+      if params.key?("merchant_id")
+        changes[:new_merchant] = available_merchants.find_by(id: params["merchant_id"])&.name
+      end
+      changes[:new_tags] = family.tags.where(id: tag_ids).order(:name).pluck(:name) if tag_ids
+      target.merge(changes)
+    end
+    return confirmation if confirmation
 
     rule_input = entry.rule_input_snapshot
 
@@ -110,21 +127,6 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
   end
 
   private
-    def confirmed_in_chat?
-      return true unless source_message
-      return false unless source_message.content.to_s.strip.match?(
-        /\A(?:确认(?:以上|上述)?(?:修改|更新|交易|执行)?|同意|执行|可以|好的?|是的?|yes|confirm|proceed|do it)[。！!.\s]*\z/i
-      )
-
-      previous_message = source_message.chat.conversation_messages
-        .where(status: "complete")
-        .where("created_at < ?", source_message.created_at)
-        .ordered
-        .last
-
-      previous_message.is_a?(AssistantMessage)
-    end
-
     def find_transaction(id)
       return nil unless valid_uuid?(id)
 
@@ -169,7 +171,7 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
 
     def optional_uuid(value)
       return nil if value.nil? || value == ""
-      return value.to_s if valid_uuid?(value)
+      return value.to_s.downcase if valid_uuid?(value)
 
       error("invalid_uuid", "Expected a valid UUID.")
     end

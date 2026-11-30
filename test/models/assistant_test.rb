@@ -228,48 +228,80 @@ class AssistantTest < ActiveSupport::TestCase
     assert_equal [ { "call_ids" => [], "reasoning_content" => "Reviewed allocation" } ], reply.reload.tool_call_rounds
   end
 
-  test "returns a local receipt when writes succeed but the provider summary fails" do
-    @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
-    Assistant::Function::CreateTransaction.any_instance.stubs(:call).returns(
-      success: true,
-      duplicate: false,
-      transaction: {
-        id: SecureRandom.uuid,
-        name: "Dinner",
-        amount_formatted: "$42.50",
-        account: { id: @chat.user.family.accounts.first.id, name: "Checking" }
-      }
-    )
+  test "chat displays the server's reviewed changes before the next message can approve them" do
+    @assistant.expects(:get_model_provider).returns(@provider)
+    txn = transactions(:one)
+    params = { "id" => txn.id, "name" => "Reviewed name", "confirmed" => false }
+    request = provider_function_request(id: "preview", call_id: "preview", function_name: "update_transaction", function_args: params.to_json)
+    tool = provider_response_chunk(id: "1", model: @message.ai_model, messages: [], function_requests: [ request ])
+    text = provider_text_chunk("Here is the proposed update.")
+    final = provider_response_chunk(id: "2", model: @message.ai_model, messages: [ provider_message(id: "2", text: text.data) ], function_requests: [])
+    expect_provider_rounds([ tool ], [ text, final ])
 
-    tool_response = provider_response_chunk(
-      id: "write-1",
-      model: "gpt-4.1",
-      messages: [],
-      function_requests: [
-        provider_function_request(
-          id: "write-1",
-          call_id: "call-write-1",
-          function_name: "create_transaction",
-          function_args: "{}"
-        )
-      ]
-    )
-    provider_failure = StandardError.new("upstream rejected final summary")
+    original_name = txn.entry.name
+    @assistant.respond_to(@message, assistant_message: pending_assistant_message)
+    reply = @chat.messages.where(type: "AssistantMessage").ordered.last
+    review = reply.tool_calls.sole.function_result.fetch("transaction_proposal").fetch("review")
+    assert_includes review, original_name
+    assert_includes review, "Reviewed name"
+    assert reply.content.end_with?(review)
+    assert_equal original_name, txn.entry.reload.name
 
-    @provider.expects(:chat_response).twice.returns(
-      provider_success_response(tool_response.data),
-      provider_error_response(provider_failure)
-    )
-    @chat.expects(:add_error).never
+    approval = @chat.messages.create!(type: "UserMessage", content: "confirm", ai_model: @message.ai_model)
+    context = { source_message: approval }
+    update = Assistant::Function::UpdateTransaction.new(@chat.user, context: context)
+    deletion = Assistant::Function::DeleteTransaction.new(@chat.user, context: context)
+    assert_equal "confirmation_required", deletion.call("id" => txn.id, "confirmed" => true)[:error]
+    assert_equal "confirmation_required", update.call(params.merge("confirmed" => true, "name" => "Different name"))[:error]
+    assert update.call(params.merge("confirmed" => true))[:success]
+    assert_equal "Reviewed name", txn.entry.reload.name
+  end
 
-    pending = @chat.messages.where(type: "AssistantMessage", status: "pending").order(:created_at).last
-    @assistant.respond_to(@message, assistant_message: pending)
+  [ Assistant::Function::CreateTransaction, Assistant::Function::DeleteTransaction ].each do |function_class|
+    test "returns a local receipt when #{function_class.name} succeeds but the summary fails" do
+      @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
+      function_class.any_instance.stubs(:call).returns(
+        success: true,
+        duplicate: false,
+        transaction: {
+          id: SecureRandom.uuid,
+          name: "Dinner",
+          amount_formatted: "$42.50",
+          account: { id: @chat.user.family.accounts.first.id, name: "Checking" }
+        }
+      )
 
-    response = @chat.messages.where(type: "AssistantMessage").order(:created_at).last
-    assert_equal "complete", response.status
-    assert_includes response.content, "Dinner"
-    assert_includes response.content, "do not retry"
-    assert_equal 1, response.tool_calls.size
+      tool_response = provider_response_chunk(
+        id: "write-1",
+        model: "gpt-4.1",
+        messages: [],
+        function_requests: [
+          provider_function_request(
+            id: "write-1",
+            call_id: "call-write-1",
+            function_name: function_class.name,
+            function_args: "{}"
+          )
+        ]
+      )
+      provider_failure = StandardError.new("upstream rejected final summary")
+
+      @provider.expects(:chat_response).twice.returns(
+        provider_success_response(tool_response.data),
+        provider_error_response(provider_failure)
+      )
+      @chat.expects(:add_error).never
+
+      pending = @chat.messages.where(type: "AssistantMessage", status: "pending").order(:created_at).last
+      @assistant.respond_to(@message, assistant_message: pending)
+
+      response = @chat.messages.where(type: "AssistantMessage").order(:created_at).last
+      assert_equal "complete", response.status
+      assert_includes response.content, "Dinner"
+      assert_includes response.content, "Deleted" if function_class == Assistant::Function::DeleteTransaction
+      assert_includes response.content, "do not retry"
+      assert_equal 1, response.tool_calls.size
+    end
   end
 
   test "responds after multiple rounds of tool calls" do

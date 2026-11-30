@@ -1,7 +1,33 @@
 ---
 zh-CN:
   chat:
+    transaction_confirmation:
+      create_transaction: "请核对即将创建的交易"
+      update_transaction: "请核对即将修改的交易"
+      delete_transaction: "请核对即将永久删除的交易"
+      reply: "同意以上明细请回复“确认”。"
+      cleared: "（清空）"
+      fields:
+        transaction: "交易编号"
+        account: "账户"
+        name: "名称"
+        date: "日期"
+        amount: "金额"
+        currency: "币种"
+        nature: "收支方向"
+        notes: "备注"
+        category: "分类"
+        merchant: "商户"
+        tags: "标签"
+        external_id: "外部流水号"
+        source: "来源"
+        new_name: "新名称"
+        new_notes: "新备注"
+        new_category: "新分类"
+        new_merchant: "新商户"
+        new_tags: "新标签"
     write_recovery:
+      deleted: "已删除"
       completed: 已成功完成 %{count} 笔交易操作：
       provider_summary_failed: AI 提供商未能生成最终总结；以上操作已经完成，请勿重试。
     errors:

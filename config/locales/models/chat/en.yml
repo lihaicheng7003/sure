@@ -1,7 +1,33 @@
 ---
 en:
   chat:
+    transaction_confirmation:
+      create_transaction: "Review the transaction to create"
+      update_transaction: "Review the changes to this transaction"
+      delete_transaction: "Review the transaction to permanently delete"
+      reply: "Reply “confirm” to approve these details."
+      cleared: "(clear)"
+      fields:
+        transaction: "Transaction ID"
+        account: "Account"
+        name: "Name"
+        date: "Date"
+        amount: "Amount"
+        currency: "Currency"
+        nature: "Direction"
+        notes: "Notes"
+        category: "Category"
+        merchant: "Merchant"
+        tags: "Tags"
+        external_id: "External ID"
+        source: "Source"
+        new_name: "New name"
+        new_notes: "New notes"
+        new_category: "New category"
+        new_merchant: "New merchant"
+        new_tags: "New tags"
     write_recovery:
+      deleted: "Deleted"
       completed:
         one: "The transaction operation completed successfully:"
         other: "%{count} transaction operations completed successfully:"

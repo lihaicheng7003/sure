@@ -9,10 +9,16 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
     @function = Assistant::Function::DeleteTransaction.new(@user)
   end
 
+  test "requires confirmation before deleting a writable transaction" do
+    assert_no_difference [ "Transaction.count", "Entry.count" ] do
+      assert_equal "confirmation_required", @function.call("id" => @transaction.id)[:error]
+    end
+  end
+
   test "deletes a transaction and its ledger entry" do
     entry_id = @transaction.entry.id
 
-    result = @function.call("id" => @transaction.id)
+    result = @function.call("confirmed" => true, "id" => @transaction.id)
 
     assert_equal true, result[:success]
     assert_equal true, result[:deleted]
@@ -25,7 +31,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
   end
 
   test "returns not_found for an unknown id" do
-    result = @function.call("id" => "00000000-0000-0000-0000-000000000000")
+    result = @function.call("confirmed" => true, "id" => "00000000-0000-0000-0000-000000000000")
 
     assert_equal false, result[:success]
     assert_equal "not_found", result[:error]
@@ -34,7 +40,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
   test "returns not_found when the account_id guard does not match" do
     other_account = accounts(:other_asset)
 
-    result = @function.call("id" => @transaction.id, "account_id" => other_account.id)
+    result = @function.call("confirmed" => true, "id" => @transaction.id, "account_id" => other_account.id)
 
     assert_equal false, result[:success]
     assert_equal "not_found", result[:error]
@@ -47,7 +53,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
     transaction = transactions(:transfer_in)
     function = Assistant::Function::DeleteTransaction.new(users(:family_member))
 
-    result = function.call("id" => transaction.id)
+    result = function.call("confirmed" => true, "id" => transaction.id)
 
     assert_equal false, result[:success]
     assert_equal "not_found", result[:error]
@@ -60,7 +66,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
     # not leak existence.
     function = Assistant::Function::DeleteTransaction.new(users(:josh))
 
-    result = function.call("id" => @transaction.id)
+    result = function.call("confirmed" => true, "id" => @transaction.id)
 
     assert_equal false, result[:success]
     assert_equal "not_found", result[:error]
@@ -70,7 +76,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
   test "rejects deleting a split child transaction" do
     Entry.any_instance.stubs(:split_child?).returns(true)
 
-    result = @function.call("id" => @transaction.id)
+    result = @function.call("confirmed" => true, "id" => @transaction.id)
 
     assert_equal false, result[:success]
     assert_equal "split_child", result[:error]
@@ -82,7 +88,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
     part = parent.split!([ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]).first
     transfer = link_split_part_to_loan(part)
 
-    result = @function.call("id" => parent.transaction.id)
+    result = @function.call("confirmed" => true, "id" => parent.transaction.id)
 
     assert_equal false, result[:success]
     assert_equal "split_part_transferred", result[:error]
@@ -93,7 +99,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
   test "returns delete_aborted when a before_destroy guard aborts the destroy" do
     Entry.any_instance.stubs(:destroy!).raises(ActiveRecord::RecordNotDestroyed)
 
-    result = @function.call("id" => @transaction.id)
+    result = @function.call("confirmed" => true, "id" => @transaction.id)
 
     assert_equal false, result[:success]
     assert_equal "delete_aborted", result[:error]
@@ -106,7 +112,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
     Entry.any_instance.stubs(:destroy!)
     Entry.any_instance.stubs(:sync_account_later).raises(StandardError, "job backend unavailable")
 
-    result = @function.call("id" => @transaction.id)
+    result = @function.call("confirmed" => true, "id" => @transaction.id)
 
     assert_equal true, result[:success]
     assert_equal true, result[:deleted]

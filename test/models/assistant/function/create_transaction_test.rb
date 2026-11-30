@@ -137,29 +137,69 @@ class Assistant::Function::CreateTransactionTest < ActiveSupport::TestCase
     end
   end
 
-  test "derives a stable idempotency key from a confirmed chat message" do
+  test "a displayed proposal binds the amount and account and retries across UUID formats" do
+    @user.update!(locale: "zh-CN")
     chat = chats(:one)
-    AssistantMessage.create!(
-      chat: chat,
-      content: "I will create Dinner for 42.50. Please confirm.",
-      ai_model: "gpt-4.1",
-      created_at: 2.minutes.ago
-    )
-    confirmation = UserMessage.create!(
-      chat: chat,
-      content: "确认",
-      ai_model: "gpt-4.1",
-      created_at: 1.minute.ago
-    )
+    source = chat.messages.create!(type: "UserMessage", ai_model: "gpt-4.1", content: "Record dinner")
+    function = Assistant::Function::CreateTransaction.new(@user, context: { source_message: source })
+    preview = function.call(@params.merge("confirmed" => false))
+    review = preview.fetch(:transaction_proposal).fetch(:review)
+    assert_includes review, @account.name
+    assert_includes review, "42.5"
+    assert_includes review, "支出"
+    message = chat.messages.create!(type: "AssistantMessage", ai_model: "gpt-4.1", content: review)
+    message.tool_calls.create!(type: "ToolCall::Function", provider_id: "p1", provider_call_id: "p1",
+      function_name: function.name, function_arguments: @params.to_json, function_result: preview)
+    confirmation = chat.messages.create!(type: "UserMessage", ai_model: "gpt-4.1", content: "确认")
     function = Assistant::Function::CreateTransaction.new(@user, context: { source_message: confirmation })
 
-    first_result = function.call(@params)
-
     assert_no_difference "Transaction.count" do
-      retry_result = function.call(@params.merge("idempotency_key" => SecureRandom.uuid))
+      assert_equal "confirmation_required", function.call(@params.merge("amount" => 99))[:error]
+      assert_equal "confirmation_required", function.call(@params.merge("account_id" => accounts(:credit_card).id))[:error]
+    end
+    first = function.call(@params)
+    assert first[:created], first.inspect
+    assert_no_difference "Transaction.count" do
+      retry_result = function.call(@params.merge("account_id" => @account.id.upcase, "idempotency_key" => SecureRandom.uuid))
+      assert retry_result[:duplicate], retry_result.inspect
+      assert_equal first.dig(:transaction, :id), retry_result.dig(:transaction, :id)
+    end
+  end
 
-      assert_equal true, retry_result[:duplicate]
-      assert_equal first_result.dig(:transaction, :id), retry_result.dig(:transaction, :id)
+  test "a yes to an unrelated assistant message cannot authorize a write" do
+    chat = chats(:one)
+    chat.messages.create!(type: "AssistantMessage", ai_model: "gpt-4.1", content: "Would you like to see your balance?")
+    confirmation = chat.messages.create!(type: "UserMessage", ai_model: "gpt-4.1", content: "好")
+    function = Assistant::Function::CreateTransaction.new(@user, context: { source_message: confirmation })
+    assert_no_difference "Entry.count" do
+      assert_equal "confirmation_required", function.call(@params)[:error]
+    end
+  end
+
+  test "an identical retry succeeds after a rule categorizes the transaction" do
+    first = @function.call(@params)
+    txn = Transaction.find(first.dig(:transaction, :id))
+    txn.update!(category: categories(:food_and_drink))
+    assert_no_difference "Entry.count" do
+      assert @function.call(@params.merge("idempotency_key" => @params["idempotency_key"].upcase))[:duplicate]
+      assert_equal "idempotency_conflict", @function.call(@params.merge("amount" => 99))[:error]
+    end
+  end
+
+  test "recognizes an older receipt with an uppercase key and no request digest" do
+    receipt = @function.call(@params)
+    entry = Entry.find(receipt.dig(:transaction, :entry_id))
+    entry.update!(idempotency_key: @params.fetch("idempotency_key").upcase)
+    entry.transaction.update!(extra: {})
+    assert_no_difference "Entry.count" do
+      assert @function.call(@params)[:duplicate]
+      assert_equal "idempotency_conflict", @function.call(@params.merge("amount" => 20))[:error]
+    end
+  end
+
+  test "does not propose an amount the ledger would silently round" do
+    assert_no_difference "Entry.count" do
+      assert_equal "invalid_amount", @function.call(@params.merge("amount" => "42.50001"))[:error]
     end
   end
 

@@ -17,6 +17,8 @@
 # whether the record exists.
 
 class Assistant::Function::DeleteTransaction < Assistant::Function
+  include Assistant::TransactionConfirmation
+
   class << self
     # The tool's stable name; this is the MCP function identifier callers use.
     def name
@@ -29,6 +31,10 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
         Permanently deletes a transaction from the ledger. This is destructive
         and irreversible: the transaction and its ledger entry are removed and
         the account balance is recalculated.
+
+        In built-in chat, first call with confirmed false to display the proposed deletion.
+        Repeat it with confirmed true after the user approves. External clients must
+        show the transaction and obtain explicit confirmation before deleting it.
 
         Use get_transactions first to find the transaction id (the same id
         create_transaction returns). Optionally pass account_id as a guard so a
@@ -51,12 +57,13 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
   # JSON schema of the parameters this tool accepts, exposed to the model.
   def params_schema
     build_schema(
-      required: %w[id],
+      required: %w[id confirmed],
       properties: {
         id: {
           type: "string",
           description: "Transaction ID from get_transactions (the same ID create_transaction returns)."
         },
+        confirmed: { type: "boolean", description: "True only after the user confirms this deletion." },
         account_id: {
           type: "string",
           description: "Optional guard. If provided, the transaction must also belong to this writable account; a mismatch returns not_found."
@@ -80,6 +87,10 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
 
     # Snapshot before destruction so the response never reads destroyed
     # associations or triggers lazy loads on a deleted record.
+    target = target_details(transaction)
+    confirmation = transaction_confirmation(params, transaction_digest(target)) { target }
+    return confirmation if confirmation
+
     snapshot = serialize(transaction, entry)
 
     # 1) Destroy. Entry is the delegated_type root record; destroy! cascades

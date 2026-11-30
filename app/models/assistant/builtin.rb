@@ -33,6 +33,7 @@ class Assistant::Builtin < Assistant::Base
     )
 
     latest_response_id = chat.latest_assistant_response_id
+    proposals = []
 
     responder.on(:output_text) do |text|
       if assistant_message.content.blank?
@@ -48,6 +49,7 @@ class Assistant::Builtin < Assistant::Base
     responder.on(:response) do |data|
       if data[:function_tool_calls].present?
         assistant_message.tool_calls.concat(data[:function_tool_calls])
+        proposals.concat(Assistant::TransactionConfirmation.proposals(data[:function_tool_calls]))
         if data.key?(:assistant_content) || data.key?(:reasoning_content)
           assistant_message.tool_call_rounds += [ {
             "call_ids" => data[:function_tool_calls].map(&:provider_call_id),
@@ -70,8 +72,10 @@ class Assistant::Builtin < Assistant::Base
     end
 
     responder.respond(previous_response_id: latest_response_id)
+    append_proposals(assistant_message, proposals)
   rescue => e
-    return if recover_successful_writes!(assistant_message, e)
+    recovered = recover_successful_writes!(assistant_message, e)
+    return if append_proposals(assistant_message, proposals) || recovered
 
     if assistant_message&.persisted?
       if assistant_message.content.blank?
@@ -88,6 +92,15 @@ class Assistant::Builtin < Assistant::Base
 
     attr_reader :functions
 
+    def append_proposals(assistant_message, proposals)
+      return false if proposals.blank?
+
+      review = Assistant::TransactionConfirmation.review(proposals)
+      return true if assistant_message.content.to_s.end_with?(review)
+
+      assistant_message.append_text!(assistant_message.content.present? ? "\n\n#{review}" : review)
+    end
+
     def function_tool_caller(message)
       Assistant::FunctionToolCaller.new(
         functions.map { |fn| fn.new(chat.user, context: { source_message: message }) }
@@ -100,10 +113,10 @@ class Assistant::Builtin < Assistant::Base
     # Preserve the tool calls and finish the bubble with a deterministic local
     # receipt instead. The provider failure is still captured for diagnostics.
     def recover_successful_writes!(assistant_message, error)
-      return false unless assistant_message&.persisted?
+      return false unless assistant_message && !assistant_message.destroyed?
 
       completed_writes = assistant_message.tool_calls.select do |tool_call|
-        tool_call.function_name.in?(%w[create_transaction update_transaction]) &&
+        Assistant::TransactionConfirmation::TOOLS.include?(tool_call.function_name) &&
           tool_result(tool_call)["success"] == true
       end
       return false if completed_writes.empty?
@@ -127,6 +140,7 @@ class Assistant::Builtin < Assistant::Base
           result = tool_result(tool_call)
           transaction = result.fetch("transaction", {})
           label = transaction["name"].presence || transaction["id"].presence || tool_call.function_name
+          label = "#{I18n.t("chat.write_recovery.deleted")} · #{label}" if tool_call.function_name == "delete_transaction"
           amount = transaction["amount_formatted"].presence
           account = transaction.dig("account", "name").presence
           details = [ amount, account ].compact.join(" · ")
