@@ -122,7 +122,7 @@ class WechatPayImport::XlsxParser
             capture = nil
           when "row"
             if row
-              row.pop while row.last.nil?
+              row.pop while !row.empty? && row.last.nil?
               rows << row
             end
             row = nil

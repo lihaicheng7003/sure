@@ -21,6 +21,8 @@ module WechatXlsxTestHelper
 
     rows = []
     rows << %(<row r="1">#{shared_cell.call("A1", "微信支付账单明细")}</row>)
+    rows << %(<row r="2"/>)
+    rows << %(<row r="3"><c r="C3" s="1"/></row>)
     rows << %(<row r="17">#{shared_cell.call("A17", "----------------------微信支付账单明细列表--------------------")}</row>)
     rows << %(<row r="18">#{headers.each_with_index.map { |value, index| shared_cell.call("#{("A".ord + index).chr}18", value) }.join}</row>)
     rows << transaction_row_xml(19, excel_serial(2024, 5, 1, 12, 30), "28.50", first_row, shared_cell, numeric_cell)
