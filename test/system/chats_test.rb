@@ -56,6 +56,7 @@ class ChatsTest < ApplicationSystemTestCase
       end
 
       assert_text "Can you help with my finances?"
+      assert_selector "#chat-form textarea:focus"
 
       find("#chat-nav-back").click
 
@@ -64,6 +65,25 @@ class ChatsTest < ApplicationSystemTestCase
       click_on @user.chats.reload.first.title
 
       assert_text "Can you help with my finances?"
+    end
+  end
+
+  test "keeps the chat input focused after sending another message" do
+    with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
+      chat = @user.chats.first
+      @user.update!(ai_enabled: true, last_viewed_chat: chat)
+
+      visit root_url
+
+      Chat.any_instance.expects(:ask_assistant_later).once
+
+      within "#chat-container" do
+        fill_in "message[content]", with: "What changed this month?"
+        find("#chat-form button[type='submit']").click
+
+        assert_text "What changed this month?"
+        assert_selector "#chat-form textarea:focus"
+      end
     end
   end
 end

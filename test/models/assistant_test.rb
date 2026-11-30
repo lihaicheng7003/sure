@@ -177,6 +177,25 @@ class AssistantTest < ActiveSupport::TestCase
     end
   end
 
+  test "persists reasoning for generic chat replies without tool calls" do
+    @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider)
+    response = Provider::Openai::GenericChatParser.new(
+      "id" => "reasoned", "model" => "deepseek-flash",
+      "choices" => [ { "message" => { "content" => "Your portfolio is balanced.",
+                                     "reasoning_content" => "Reviewed allocation" } } ]
+    ).parsed
+    @provider.expects(:chat_response).with do |_prompt, **options|
+      options[:streamer].call(provider_text_chunk("Your portfolio is balanced."))
+      true
+    end.returns(provider_success_response(response))
+
+    @assistant.respond_to(@message)
+
+    reply = @chat.messages.where(type: "AssistantMessage").ordered.last
+    assert_equal "Your portfolio is balanced.", reply.content
+    assert_equal [ { "call_ids" => [], "reasoning_content" => "Reviewed allocation" } ], reply.reload.tool_call_rounds
+  end
+
   test "returns a local receipt when writes succeed but the provider summary fails" do
     @assistant.expects(:get_model_provider).with("gpt-4.1").returns(@provider).once
     Assistant::Function::CreateTransaction.any_instance.stubs(:call).returns(
@@ -653,7 +672,8 @@ class AssistantTest < ActiveSupport::TestCase
       chat: @chat,
       content: "Looking that up",
       ai_model: "gpt-4.1",
-      status: "complete"
+      status: "complete",
+      tool_call_rounds: [ { "call_ids" => [ "call_abc" ], "reasoning_content" => "Checking net worth" } ]
     )
 
     ToolCall::Function.create!(
@@ -686,6 +706,7 @@ class AssistantTest < ActiveSupport::TestCase
     assert_not_nil tool_call_entry, "tool_call message missing from history"
     assert_not_nil tool_result_entry, "tool_result message missing from history"
     assert_equal "call_abc", tool_call_entry[:tool_calls].first[:id]
+    assert_equal "Checking net worth", tool_call_entry[:reasoning_content]
     assert_equal "call_abc", tool_result_entry[:tool_call_id]
     assert_equal "get_net_worth", tool_result_entry[:name]
   end

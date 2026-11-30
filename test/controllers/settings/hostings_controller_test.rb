@@ -44,11 +44,39 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should get edit when self hosting is enabled" do
-    @provider.expects(:usage).returns(@usage_response)
+    @provider.expects(:usage).never
 
     with_self_hosting do
       get settings_hosting_url
       assert_response :success
+      assert_select "turbo-frame#twelve_data_usage[src=?]", twelve_data_usage_settings_hosting_path
+    end
+  end
+
+  test "loads TwelveData usage separately from the settings page" do
+    @provider.expects(:usage).returns(provider_success_response(
+      OpenStruct.new(used: 10, limit: 100, utilization: 10, plan: "free")
+    ))
+
+    with_self_hosting do
+      get twelve_data_usage_settings_hosting_url
+
+      assert_response :success
+      assert_select "turbo-frame#twelve_data_usage"
+      assert_includes response.body, "10"
+      assert_includes response.body, "free"
+    end
+  end
+
+  test "shows a warning when TwelveData usage cannot be loaded" do
+    @provider.expects(:usage).returns(provider_error_response(StandardError.new("unavailable")))
+
+    with_self_hosting do
+      get twelve_data_usage_settings_hosting_url
+
+      assert_response :success
+      assert_select "turbo-frame#twelve_data_usage"
+      assert_includes response.body, "Could not load Twelve Data usage"
     end
   end
 

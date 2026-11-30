@@ -38,13 +38,6 @@ class Settings::HostingsController < ApplicationController
     @show_tinkoff_invest_settings = tinkoff_invest_checked || enabled_securities.include?("moex_public") || tinkoff_invest_configured
     @tinkoff_invest_moex_only = @show_tinkoff_invest_settings && !tinkoff_invest_checked
 
-    # Only fetch provider data if we're showing the section
-    if @show_twelve_data_settings
-      twelve_data_provider = Provider::Registry.get_provider(:twelve_data)
-      @twelve_data_usage = twelve_data_provider&.usage
-      @plan_restricted_securities = Current.family.securities_with_plan_restrictions(provider: "TwelveData")
-    end
-
     if @show_yahoo_finance_settings
       @yahoo_finance_provider = Provider::Registry.get_provider(:yahoo_finance)
       @yahoo_finance_health_status = @yahoo_finance_provider&.health_status || :unknown
@@ -54,6 +47,13 @@ class Settings::HostingsController < ApplicationController
     # monthly request caps when a key is configured
     @rentcast_usage = Provider::Registry.get_provider(:rentcast)&.usage
     @realie_usage = Provider::Registry.get_provider(:realie)&.usage
+  end
+
+  def twelve_data_usage
+    @twelve_data_usage = Provider::Registry.get_provider(:twelve_data)&.usage
+    @plan_restricted_securities = Current.family.securities_with_plan_restrictions(provider: "TwelveData")
+
+    render partial: "settings/hostings/twelve_data_usage"
   end
 
   def update

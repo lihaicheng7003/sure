@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_09_13_000000) do
+ActiveRecord::Schema[8.1].define(version: 2026_09_25_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -1468,6 +1468,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_09_13_000000) do
     t.string "provider_id"
     t.boolean "reasoning", default: false
     t.string "status", default: "complete", null: false
+    t.jsonb "tool_call_rounds", default: [], null: false
     t.string "type", null: false
     t.datetime "updated_at", null: false
     t.index ["chat_id"], name: "index_messages_on_chat_id"

@@ -48,8 +48,23 @@ class Assistant::Builtin < Assistant::Base
     responder.on(:response) do |data|
       if data[:function_tool_calls].present?
         assistant_message.tool_calls.concat(data[:function_tool_calls])
+        if data.key?(:assistant_content) || data.key?(:reasoning_content)
+          assistant_message.tool_call_rounds += [ {
+            "call_ids" => data[:function_tool_calls].map(&:provider_call_id),
+            "assistant_content" => data[:assistant_content],
+            "reasoning_content" => data[:reasoning_content]
+          } ]
+          assistant_message.save! if assistant_message.persisted?
+        end
         latest_response_id = data[:id]
       else
+        if data.key?(:reasoning_content)
+          assistant_message.tool_call_rounds += [ {
+            "call_ids" => [],
+            "reasoning_content" => data[:reasoning_content]
+          } ]
+          assistant_message.save! if assistant_message.persisted?
+        end
         chat.update_latest_response!(data[:id])
       end
     end

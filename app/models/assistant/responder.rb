@@ -32,13 +32,24 @@ class Assistant::Responder
       end
 
       function_tool_calls = function_tool_caller.fulfill_requests(response.function_requests)
-      function_results = function_tool_calls.map(&:to_result)
+      function_results = function_tool_calls.map do |tool_call|
+        result = tool_call.to_result
+        if response.respond_to?(:reasoning_content)
+          result.merge(
+            round: iteration,
+            assistant_content: response.assistant_content,
+            reasoning_content: response.reasoning_content
+          )
+        else
+          result.merge(round: iteration)
+        end
+      end
       in_flight_function_results.concat(function_results)
 
-      emit(:response, {
-        id: response.id,
-        function_tool_calls: function_tool_calls
-      })
+      response_event = { id: response.id, function_tool_calls: function_tool_calls }
+      response_event[:assistant_content] = response.assistant_content if response.respond_to?(:assistant_content)
+      response_event[:reasoning_content] = response.reasoning_content if response.respond_to?(:reasoning_content)
+      emit(:response, response_event)
 
       # On the final permitted round the follow-up request forbids further
       # tool calls via tool_choice, so the model must answer in text with
@@ -58,7 +69,9 @@ class Assistant::Responder
 
     raise EmptyResponseError, "Assistant returned neither text nor tool calls" unless any_response_has_text
 
-    emit(:response, { id: response.id })
+    final_event = { id: response.id }
+    final_event[:reasoning_content] = response.reasoning_content if response.respond_to?(:reasoning_content)
+    emit(:response, final_event)
   end
 
   private
@@ -173,36 +186,60 @@ class Assistant::Responder
     def openai_messages_payload
       messages = []
       complete_chat_messages.each do |chat_message|
-        if chat_message.tool_calls.any?
-          messages << {
-            role: chat_message.role,
-            content: chat_message.content || "",
-            tool_calls: chat_message.tool_calls.map(&:to_tool_call)
-          }
-
-          chat_message.tool_calls.map(&:to_result).each do |fn_result|
-            # Handle nil explicitly to avoid serializing to "null"
-            output = fn_result[:output]
-            content = if output.nil?
-              ""
-            elsif output.is_a?(String)
-              output
-            else
-              output.to_json
-            end
-
-            messages << {
-              role: "tool",
-              tool_call_id: fn_result[:call_id],
-              name: fn_result[:name],
-              content: content
-            }
-          end
+        if chat_message.tool_calls.any? || (chat_message.is_a?(AssistantMessage) && chat_message.tool_call_rounds.present?)
+          append_tool_history(messages, chat_message)
 
         elsif !chat_message.content.blank?
           messages << { role: chat_message.role, content: chat_message.content || "" }
         end
       end
       messages
+    end
+
+    def append_tool_history(messages, chat_message)
+      # Older turns have no stored reasoning. Replaying their tool calls can be
+      # rejected by thinking-mode providers; the completed answer is safe
+      # context without recreating an incomplete provider transcript.
+      if chat_message.tool_call_rounds.blank? && chat_message.content.present?
+        messages << { role: "assistant", content: chat_message.content }
+        return
+      end
+
+      calls_by_id = chat_message.tool_calls.index_by(&:provider_call_id)
+      rounds = chat_message.tool_call_rounds.presence || [ { "call_ids" => calls_by_id.keys } ]
+
+      final_emitted = false
+      rounds.each do |round|
+        calls = Array(round["call_ids"]).filter_map { |id| calls_by_id.delete(id) }
+        if calls.empty?
+          next unless Array(round["call_ids"]).empty?
+
+          final_message = { role: "assistant", content: chat_message.content.to_s }
+          final_message[:reasoning_content] = round["reasoning_content"] if round.key?("reasoning_content")
+          messages << final_message
+          final_emitted = true
+          next
+        end
+
+        assistant = { role: "assistant", content: round.fetch("assistant_content", "").to_s,
+                      tool_calls: calls.map(&:to_tool_call) }
+        assistant[:reasoning_content] = round["reasoning_content"] if round.key?("reasoning_content")
+        messages << assistant
+        calls.each { |call| messages << tool_result_message(call.to_result) }
+      end
+
+      # Legacy turns predate round metadata; preserve their tool/result pairs.
+      if calls_by_id.any?
+        messages << { role: "assistant", content: "", tool_calls: calls_by_id.values.map(&:to_tool_call) }
+        calls_by_id.each_value { |call| messages << tool_result_message(call.to_result) }
+      end
+
+      messages << { role: "assistant", content: chat_message.content } if chat_message.content.present? && !final_emitted
+    end
+
+    def tool_result_message(result)
+      output = result[:output]
+      { role: "tool", tool_call_id: result[:call_id], name: result[:name],
+        content: output.nil? ? "" : (output.is_a?(String) ? output : output.to_json) }
     end
 end

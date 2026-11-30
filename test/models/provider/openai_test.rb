@@ -8,6 +8,24 @@ class Provider::OpenaiTest < ActiveSupport::TestCase
     @subject_model = "gpt-4.1"
   end
 
+  test "generic chat preserves separate tool rounds and reasoning content" do
+    results = [
+      { round: 1, call_id: "first", name: "get_accounts", arguments: "{}", output: { count: 2 }, reasoning_content: "first reasoning" },
+      { round: 2, call_id: "second", name: "get_holdings", arguments: "{}", output: { count: 3 }, assistant_content: "Checking positions", reasoning_content: "second reasoning" }
+    ]
+
+    messages = @subject.send(:build_generic_messages, prompt: "Evaluate portfolio", function_results: results)
+
+    assert_equal %w[user assistant tool assistant tool], messages.map { |message| message[:role] }
+    assert_equal "first reasoning", messages[1][:reasoning_content]
+    assert_equal "second reasoning", messages[3][:reasoning_content]
+    assert_equal "Checking positions", messages[3][:content]
+    assert_equal [ "first" ], messages[1][:tool_calls].map { |call| call[:id] }
+    assert_equal [ "second" ], messages[3][:tool_calls].map { |call| call[:id] }
+    assert_equal "first", messages[2][:tool_call_id]
+    assert_equal "second", messages[4][:tool_call_id]
+  end
+
   test "request_timeout uses ENV then Setting then default" do
     Setting.stubs(:openai_request_timeout).returns(nil)
     with_env_overrides("OPENAI_REQUEST_TIMEOUT" => nil) do

@@ -12,3 +12,10 @@ Rails.application.config.filter_parameters += [
   :device_code, :user_code, :verification_uri_complete,
   :bank_username, :bank_password, :security_answers, :captcha_input
 ]
+
+# Rails parameter filtering does not apply to the HTTP headers captured by
+# Logtail's Rack middleware. Never send bearer credentials or session cookies
+# to the log collector (including Set-Cookie response headers).
+Logtail::Integrations::Rack::HTTPEvents.http_header_filters = %w[
+  Authorization Proxy-Authorization Cookie Set-Cookie X-Api-Key X-Csrf-Token
+]

@@ -6,18 +6,20 @@ class Provider::Openai::GenericChatParser
   end
 
   def parsed
-    ChatResponse.new(
+    GenericChatResponse.new(
       id: response_id,
       model: response_model,
       messages: messages,
-      function_requests: function_requests
+      function_requests: function_requests,
+      assistant_content: message_choice&.dig("content"),
+      reasoning_content: message_choice&.dig("reasoning_content")
     )
   end
 
   private
     attr_reader :object
 
-    ChatResponse = Provider::LlmConcept::ChatResponse
+    GenericChatResponse = Data.define(:id, :model, :messages, :function_requests, :assistant_content, :reasoning_content)
     ChatMessage = Provider::LlmConcept::ChatMessage
     ChatFunctionRequest = Provider::LlmConcept::ChatFunctionRequest
 

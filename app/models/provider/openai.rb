@@ -662,11 +662,12 @@ class Provider::Openai < Provider
         payload << { role: "user", content: prompt }
       end
 
-      # If there are function results, we need to add the assistant message that made the tool calls
-      # followed by the tool messages with the results
-      if function_results.any?
+      # Keep each tool-call round separate. DeepSeek's thinking mode also
+      # requires the original reasoning_content on every assistant tool-call
+      # message when that message is sent back to the API.
+      function_results.group_by { |result| result[:round] }.each_value do |round_results|
         # Build assistant message with tool_calls
-        tool_calls = function_results.map do |fn_result|
+        tool_calls = round_results.map do |fn_result|
           # Convert arguments to JSON string if it's not already a string
           arguments = fn_result[:arguments]
           arguments_str = arguments.is_a?(String) ? arguments : arguments.to_json
@@ -681,14 +682,17 @@ class Provider::Openai < Provider
           }
         end
 
-        payload << {
+        assistant_message = {
           role: "assistant",
-          content: "",  # Some OpenAI-compatible APIs require string, not null
+          content: round_results.first[:assistant_content].to_s,
           tool_calls: tool_calls
         }
+        reasoning_content = round_results.first[:reasoning_content]
+        assistant_message[:reasoning_content] = reasoning_content unless reasoning_content.nil?
+        payload << assistant_message
 
         # Add function results as tool messages
-        function_results.each do |fn_result|
+        round_results.each do |fn_result|
           # Convert output to JSON string if it's not already a string
           # OpenAI API requires content to be either a string or array of objects
           # Handle nil explicitly to avoid serializing to "null"

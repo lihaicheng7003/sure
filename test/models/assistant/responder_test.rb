@@ -85,6 +85,91 @@ class Assistant::ResponderTest < ActiveSupport::TestCase
     end
   end
 
+  test "forwards reasoning and round boundaries for generic chat providers" do
+    @llm.stubs(:supports_responses_endpoint?).returns(false)
+    responses = [ "first", "second" ].each_with_index.map do |reasoning, index|
+      Provider::Openai::GenericChatParser.new(
+        "id" => "response-#{index}",
+        "model" => "deepseek-flash",
+        "choices" => [ { "message" => {
+          "reasoning_content" => reasoning,
+          "tool_calls" => [ {
+            "id" => "call-#{index}",
+            "function" => { "name" => "echo", "arguments" => "{}" }
+          } ]
+        } } ]
+      ).parsed
+    end
+    responses << Provider::Openai::GenericChatParser.new(
+      "id" => "final", "model" => "deepseek-flash",
+      "choices" => [ { "message" => { "content" => "Done", "reasoning_content" => "final reasoning" } } ]
+    ).parsed
+
+    result_batches = []
+    tool_round_events = []
+    @responder.on(:response) { |event| tool_round_events << event if event[:function_tool_calls].present? }
+    final_events = []
+    @responder.on(:response) { |event| final_events << event unless event[:function_tool_calls].present? }
+    @llm.stubs(:chat_response).with do |_prompt, **kwargs|
+      result_batches << kwargs[:function_results]
+      true
+    end.returns(*responses.map { |response| provider_success_response(response) })
+
+    @responder.respond
+
+    assert_equal [ [], [ "call-0" ], [ "call-0", "call-1" ] ],
+                 result_batches.map { |batch| batch.map { |result| result[:call_id] } }
+    assert_equal [ [ 1, "first" ], [ 2, "second" ] ],
+                 result_batches.last.map { |result| [ result[:round], result[:reasoning_content] ] }
+    assert_equal [ "first", "second" ], tool_round_events.map { |event| event[:reasoning_content] }
+    assert_equal "final reasoning", final_events.last[:reasoning_content]
+  end
+
+  test "replays each completed tool round with reasoning in later turns" do
+    earlier = @chat.messages.create!(type: "AssistantMessage", content: "The portfolio is balanced.", ai_model: "deepseek")
+    [ "call-a", "call-b" ].each do |id|
+      earlier.tool_calls.create!(type: "ToolCall::Function", provider_id: id, provider_call_id: id,
+                                 function_name: "echo", function_arguments: "{}", function_result: { value: id })
+    end
+    earlier.update!(tool_call_rounds: [
+      { "call_ids" => [ "call-a" ], "assistant_content" => "Checking accounts", "reasoning_content" => "reason A" },
+      { "call_ids" => [ "call-b" ], "assistant_content" => "Checking holdings", "reasoning_content" => "reason B" },
+      { "call_ids" => [], "reasoning_content" => "final reasoning" }
+    ])
+    @message.update!(created_at: earlier.created_at + 1.second)
+
+    payload = @responder.send(:openai_messages_payload)
+    tool_rounds = payload.select { |entry| entry[:tool_calls].present? }
+
+    assert_equal [ "reason A", "reason B" ], tool_rounds.map { |entry| entry[:reasoning_content] }
+    assert_equal [ "call-a", "call-b" ], tool_rounds.map { |entry| entry[:tool_calls].first[:id] }
+    assert_equal [ "call-a", "call-b" ], payload.select { |entry| entry[:role] == "tool" }.map { |entry| entry[:tool_call_id] }
+    assert_equal "The portfolio is balanced.", payload[-2][:content]
+    assert_equal "final reasoning", payload[-2][:reasoning_content]
+  end
+
+  test "replays reasoning for completed assistant turns without tool calls" do
+    earlier = @chat.messages.create!(type: "AssistantMessage", content: "A plain answer", ai_model: "deepseek",
+                                     tool_call_rounds: [ { "call_ids" => [], "reasoning_content" => "plain reasoning" } ])
+    @message.update!(created_at: earlier.created_at + 1.second)
+
+    payload = @responder.send(:openai_messages_payload)
+
+    assert_includes payload, { role: "assistant", content: "A plain answer", reasoning_content: "plain reasoning" }
+  end
+
+  test "uses the completed answer for older turns without reasoning metadata" do
+    earlier = @chat.messages.create!(type: "AssistantMessage", content: "Older answer", ai_model: "deepseek")
+    earlier.tool_calls.create!(type: "ToolCall::Function", provider_id: "old", provider_call_id: "old",
+                               function_name: "echo", function_arguments: "{}", function_result: { value: 1 })
+    @message.update!(created_at: earlier.created_at + 1.second)
+
+    payload = @responder.send(:openai_messages_payload)
+
+    assert_includes payload, { role: "assistant", content: "Older answer" }
+    refute payload.any? { |entry| entry[:tool_calls].present? || entry[:role] == "tool" }
+  end
+
   private
     def with_iteration_cap(value)
       previous = ENV["ASSISTANT_MAX_TOOL_CALL_ITERATIONS"]
