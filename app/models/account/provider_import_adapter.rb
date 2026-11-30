@@ -885,7 +885,7 @@ class Account::ProviderImportAdapter
     date = Date.parse(date.to_s) unless date.is_a?(Date)
 
     account.entries
-      .where(entryable_type: "Transaction", external_id: nil, amount: amount, currency: currency)
+      .where(entryable_type: "Transaction", external_id: nil, parent_entry_id: nil, amount: amount, currency: currency)
       .where(date: (date - date_window.days)..(date + date_window.days))
       .where("entries.created_at < entries.date")
       .to_a

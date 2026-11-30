@@ -661,8 +661,7 @@ class Account::ProviderImportAdapterTest < ActiveSupport::TestCase
     adapter = Account::ProviderImportAdapter.new(investment_account)
     security = securities(:aapl)
 
-    # Use a date that doesn't conflict with fixtures (fixtures use today and 1.day.ago)
-    holding_date = Date.today - 2.days
+    holding_date = investment_account.holdings.minimum(:date).yesterday
 
     assert_difference "investment_account.holdings.count", 1 do
       holding = adapter.import_holding(
@@ -1575,13 +1574,15 @@ class Account::ProviderImportAdapterTest < ActiveSupport::TestCase
   end
 
   test "never claims a part of a split entry for a matching provider transaction" do
-    parent = @account.entries.create!(date: Date.today, amount: 37.50, currency: "USD", name: "Market", entryable: Transaction.new)
-    parent.split!([ { name: "Groceries", amount: 25, category_id: nil }, { name: "Household", amount: 12.50, category_id: nil } ])
-    household = parent.child_entries.find_by!(name: "Household")
+    booking_date = Date.current
+    parent = @account.entries.create!(date: booking_date, amount: 37.50, currency: "USD", name: "Market", entryable: Transaction.new, created_at: 2.days.ago)
+    household = travel_to(parent.created_at) do
+      parent.split!([ { name: "Groceries", amount: 25 }, { name: "Household", amount: 12.50 } ]).last
+    end
 
     entry = nil
     assert_difference "@account.entries.count", 1 do
-      entry = @adapter.import_transaction(external_id: "lunchflow_678", amount: 12.50, currency: "USD", date: Date.today,
+      entry = @adapter.import_transaction(external_id: "lunchflow_678", amount: 12.50, currency: "USD", date: booking_date,
                                           name: "Hardware store", source: "lunchflow")
     end
 
