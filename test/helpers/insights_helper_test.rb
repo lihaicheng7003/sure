@@ -225,7 +225,10 @@ class InsightsHelperTest < ActionView::TestCase
   end
 
   test "an uncovered bill renders destructive" do
-    assert_equal "destructive", insight_icon_color(build_insight("bill_not_covered", priority: "high"))
+    bill = build_insight("bill_not_covered", priority: "high")
+    assert_equal "destructive", insight_icon_color(bill)
+    assert_equal "var(--color-destructive)", insight_icon_css_color(bill)
+    assert_equal "text-money-negative", insight_figure_color_class(bill)
   end
 
   test "an uncovered bill leads with the shortfall and links to the paying account" do

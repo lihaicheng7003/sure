@@ -166,6 +166,8 @@ module InsightsHelper
   # feed. Money direction deliberately uses the mainland-China convention:
   # positive is red and negative is green, independent of status colors.
   def insight_icon_color(insight)
+    return "destructive" if insight.insight_type == "bill_not_covered"
+
     case insight_sentiment(insight)
     when :positive then "money_positive"
     when :negative then "money_negative"
@@ -185,12 +187,8 @@ module InsightsHelper
   # CSS color for the tinted icon circle (FilledIcon-style, color-mix'd to a
   # 10% tint) — CSS variables so dark mode retunes automatically.
   def insight_icon_css_color(insight)
-    case insight_sentiment(insight)
-    when :positive then "var(--color-money-positive)"
-    when :negative then "var(--color-money-negative)"
-    when :warning then "var(--color-warning)"
-    else "var(--color-gray-500)"
-    end
+    color = insight_icon_color(insight)
+    color == "default" ? "var(--color-gray-500)" : "var(--color-#{color.tr("_", "-")})"
   end
 
   # Derived from type + the direction already stored in metadata, so rows

@@ -1492,7 +1492,7 @@ class BillsControllerTest < ActionDispatch::IntegrationTest
       swatch_colours = bar.ancestors("section").first.css("[data-paycheck-legend-swatch]").map { |swatch| swatch["class"][/bg-\S+/] }
       assert_equal segment_colours, swatch_colours
     end
-    assert_equal %w[bg-inverse bg-subdued bg-success], bars.first.css("div").map { |segment| segment["class"] }
+    assert_equal %w[bg-inverse bg-subdued bg-money-positive], bars.first.css("div").map { |segment| segment["class"] }
   end
 
   # A short period's bar splits into what the paycheck covers and what it is
@@ -1507,9 +1507,9 @@ class BillsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     bar = css_select("section div.flex[role=img]").first
-    assert_equal %w[bg-subdued bg-destructive], bar.css("div").map { |segment| segment["class"] }
+    assert_equal %w[bg-subdued bg-money-negative], bar.css("div").map { |segment| segment["class"] }
     swatches = bar.ancestors("section").first.css("[data-paycheck-legend-swatch]")
-    assert_equal %w[bg-destructive], swatches.map { |swatch| swatch["class"][/bg-\S+/] }
+    assert_equal %w[bg-money-negative], swatches.map { |swatch| swatch["class"][/bg-\S+/] }
   end
 
   # The window before the first payday has no income to allocate, so it is

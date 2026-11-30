@@ -69,7 +69,7 @@ class Transactions::CategorizesControllerTest < ActionDispatch::IntegrationTest
     get transactions_categorize_url
 
     assert_response :success
-    assert_select "span.rounded-full[style*='--color-green-50']", text: I18n.t("transactions.categorizes.show.type_income")
+    assert_select "span.rounded-full[style*='--color-money-positive']", text: I18n.t("transactions.categorizes.show.type_income")
     assert_no_match(/\bbg-green-100\b/, response.body)
   end
 
