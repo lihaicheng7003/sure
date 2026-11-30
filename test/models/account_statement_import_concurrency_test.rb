@@ -110,13 +110,16 @@ class AccountStatementImportConcurrencyTest < ActiveSupport::TestCase
     # Postgres reports the wait as soon as it starts.
     def assert_waits_on_lock(thread, pid)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
-      loop do
-        flunk "finished without waiting for the other transaction" if thread.join(0.01)
-        wait_event_type = ActiveRecord::Base.connection.select_value(
-          "SELECT wait_event_type FROM pg_stat_activity WHERE pid = #{Integer(pid)}"
-        )
-        break if wait_event_type == "Lock"
-        flunk "never waited on the other transaction's lock" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      # The other connection can acquire its lock after the first poll.
+      ActiveRecord::Base.uncached do
+        loop do
+          flunk "finished without waiting for the other transaction" if thread.join(0.01)
+          wait_event_type = ActiveRecord::Base.connection.select_value(
+            "SELECT wait_event_type FROM pg_stat_activity WHERE pid = #{Integer(pid)}"
+          )
+          break if wait_event_type == "Lock"
+          flunk "never waited on the other transaction's lock" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        end
       end
     end
 end
