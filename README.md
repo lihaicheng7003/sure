@@ -1,128 +1,50 @@
-[![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-blue)](https://deepwiki.com/we-promise/sure)
-[![View performance data on Skylight](https://badges.skylight.io/typical/s6PEZSKwcklL.svg)](https://oss.skylight.io/app/applications/s6PEZSKwcklL)
-[![Dosu](https://raw.githubusercontent.com/dosu-ai/assets/main/dosu-badge.svg)](https://app.dosu.dev/a72bdcfd-15f5-4edc-bd85-ea0daa6c3adc/ask)
-[![Pipelock Security Scan](https://github.com/we-promise/sure/actions/workflows/pipelock.yml/badge.svg)](https://github.com/we-promise/sure/actions/workflows/pipelock.yml)
+# Sure 分支功能更新
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/we-promise/sure/main/docs/screenshots/dashboard-dark.webp">
-  <img alt="The Sure dashboard in two columns (cashflow, net worth, spending and outflows) beside the AI assistant answering a question about savings" src="https://raw.githubusercontent.com/we-promise/sure/main/docs/screenshots/dashboard-light.webp">
-</picture>
+**简体中文** · [English](README.en.md)
 
-<p align="center">
-  <!-- Keep these links. Translations will automatically update with the README. -->
-  <a href="https://readme-i18n.com/de/we-promise/sure">Deutsch</a> | 
-  <a href="https://readme-i18n.com/es/we-promise/sure">Español</a> | 
-  <a href="https://readme-i18n.com/fr/we-promise/sure">Français</a> | 
-  <a href="https://readme-i18n.com/ja/we-promise/sure">日本語</a> | 
-  <a href="https://readme-i18n.com/ko/we-promise/sure">한국어</a> | 
-  <a href="https://readme-i18n.com/pt/we-promise/sure">Português</a> | 
-  <a href="https://readme-i18n.com/ru/we-promise/sure">Русский</a> | 
-  <a href="https://readme-i18n.com/zh/we-promise/sure">中文</a>
-</p>
+这是个人财务应用 Sure 的一个独立分支。下列功能与上游 [we-promise/sure 的 5f31a17 版本](https://github.com/we-promise/sure/tree/5f31a17f585705d471ca35e683414aeb46d28ba1) 对照整理。
 
-# Sure: The personal finance app for everyone
+## 支付宝与微信支付账单
 
-<b>Get
-involved: [Discord](https://discord.gg/36ZGBsxYEK) • [Website](https://sure.am) • [Issues](https://github.com/we-promise/sure/issues)</b>
+在「导入」中选择对应平台，即可上传原始账单。
 
-> [!IMPORTANT]
-> This repository is a community fork of the now-abandoned Maybe Finance project. <br />
-> Learn more in their [final release](https://github.com/maybe-finance/maybe/releases/tag/v0.6.0) doc.
+| 平台 | 文件格式 | 账单处理 |
+| --- | --- | --- |
+| 支付宝 | CSV，支持 UTF-8 和 GB18030 | 识别新旧表头，处理部分退款，也能按商家订单号配对原付款和单列的退款。 |
+| 微信支付 | CSV、XLSX | 直接读取微信导出的 Excel 账单，分别保留原付款和退款流水。 |
 
-## Backstory
+导入时可把不同付款方式映射到自己的账户。导入器跳过失败的支付，并按账户、平台和订单号识别已经导入的交易。
 
-The [Maybe Finance](https://github.com/maybe-finance/maybe) (archived/abandoned repo) team spent most of 2021–2022 building a full-featured personal finance and wealth management app. It even included an “Ask an Advisor” feature that connected users with a real CFP/CFA — all included with your subscription.
+## 消费冷静期（预览）
 
-The business end of things didn't work out, and so they stopped developing the app in mid-2023.
+非访客用户可在「设置 → 偏好设置」中启用预览功能，然后从「规划 → 消费冷静期」进入。每个人都有自己的记录。
 
-After spending nearly $1 million on development (employees, contractors, data providers, infra, etc.), the team open-sourced the app. Their goal was to let users self-host it for free — and eventually launch a hosted version for a small fee.
+1. 想买东西时，记下商品、预计到手价和币种，也可以写下当时想买的理由。默认三天后复核，也可以自选日期。
+2. 到期后可选择「确实需要」「放弃购买」或「再想几天」。买下后可关联一笔已有的支出流水。
+3. 首页显示待复核件数，并按币种汇总本月放弃购买的预计金额。例如，放弃一副预计 399 元的耳机，本月人民币奖励就增加 399 元。后来改为已购买时，这笔奖励会撤回。
 
-They actually did launch that hosted version … briefly.
+## AI 助手
 
-That also didn’t work out — at least not as a sustainable B2C business — so now here we are: hosting a community-maintained fork to keep the codebase alive and see where this can go next.
+- **交易确认与回执。** 内置助手在创建、修改或删除交易前列出待确认明细。回复「确认」后，Sure 按清单执行并显示结果。若模型重试时遗漏幂等键，同一笔消费可能出现两次并被一并入账，确认前请核对重复项。
+- **外部助手记账（MCP）。** 客户端取得用户确认后，创建交易时须提交确认标记和幂等键。重试同一笔交易时，复用该键即可取回已有流水。[MCP 工具说明](docs/hosting/mcp.md)
+- **投资组合评估。** 持仓查询分别给出每只证券在所属账户的占比，以及它在本次筛选的全部持仓中的占比。跨币种持仓按家庭币种汇总。缺少汇率时，工具会列出涉及的币种，并将可换算的金额标为小计。
+- **多轮对话。** 使用 DeepSeek 等兼容接口时，Sure 按轮次保存工具调用、结果和推理字段。上下文较小时，助手按需加载工具、缩减持仓和交易明细。模型总结中断后，可从已保存的写入结果恢复回执。
+- **中文输入与手机浏览。** 使用中文输入法时，回车确认候选词，再按一次才发送消息。发送后焦点回到输入框。在手机上重新打开长对话时，历史消息单独滚动，输入框留在底部。
 
-Join us!
+## 金额显示与流水匹配
 
-## Hosting Sure
+- 网页和移动端使用红色表示收入、流入或收益，绿色表示支出、流出或亏损。账单逾期、操作成功等状态使用独立配色。
+- 冷静期估价支持粘贴带本地千位符和小数符的金额，并按所选币种校验精度，例如日元无小数、科威特第纳尔三位小数、比特币八位小数。
+- 同步银行流水时，只用主流水匹配计划交易，避免把拆分交易中的一项误配为整笔付款。
 
-Sure is a fully working personal finance app that can be [self hosted with Docker](docs/hosting/docker.md).
-Sure can be accessed from a browser, the macOS desktop app, the mobile app, API
-clients, and LLM agents. See [Sure Clients](docs/clients.md) for an overview.
+<a name="hosting-sure"></a>
 
-## Forking and Attribution
+## 自托管与金融模型文档
 
-This repo is a community fork of the archived Maybe Finance repo.
-You’re free to fork it under the AGPLv3 license — but we’d love it if you stuck around and contributed here instead.
+托管设置页单独加载 Twelve Data 的用量和套餐限制，打开页面时无需等待行情服务响应。启用 Logtail 时，记录的 HTTP 请求头和响应头会遮盖会话 Cookie、授权凭据和 API 密钥。[Docker 自托管指南](docs/hosting/docker.md)
 
-To stay compliant and avoid trademark issues:
+新增中文 HTML 指南，配合 Mermaid 图说明转账配对、余额计算、多币种估值、预算和储蓄目标。下载后可用浏览器打开。[金融领域模型与计算逻辑](docs/financial-domain-model.html)
 
-- Be sure to include the original [AGPLv3 license](https://github.com/maybe-finance/maybe/blob/main/LICENSE) and clearly state in your README that your fork is based on Maybe Finance but is **not affiliated with or endorsed by** Maybe Finance Inc.
-- "Maybe" is a trademark of Maybe Finance Inc. and therefore, use of it is NOT allowed in forked repositories (or the logo)
+## 项目来源与许可
 
-## Performance Issues
-
-With data-heavy apps, inevitably, there are performance issues. We've set up a public dashboard showing the problematic requests seen on the demo site, along with the stacktraces to help debug them.
-
-[https://www.skylight.io/app/applications/s6PEZSKwcklL/recent/6h/endpoints](https://oss.skylight.io/app/applications/s6PEZSKwcklL/recent/6h/endpoints)
-
-Any contributions that help improve performance are very much welcome.
-
-## Local Development Setup
-
-**If you are trying to _self-host_ the app, [read this guide to get started](docs/hosting/docker.md).**
-
-The instructions below are for developers to get started with contributing to the app.
-
-### Requirements
-
-- See `.ruby-version` file for required Ruby version
-- PostgreSQL >9.3 (latest stable version recommended)
-- Redis > 5.4 (latest stable version recommended)
-
-### Getting Started
-```sh
-cd sure
-cp .env.local.example .env.local
-bin/setup
-bin/dev
-
-# Optionally, load demo data
-rake demo_data:default
-```
-
-Visit http://localhost:3000 to view the app.
-
-If you loaded the optional demo data, log in with these credentials:
-
-- Email: `user@example.com`
-- Password: `Password1!`
-
-For further instructions, see guides below.
-
-### Setup Guides
-
-- [Mac dev setup](https://github.com/we-promise/sure/wiki/Mac-Dev-Setup-Guide)
-- [Linux dev setup](https://github.com/we-promise/sure/wiki/Linux-Dev-Setup-Guide)
-- [Windows dev setup](https://github.com/we-promise/sure/wiki/Windows-Dev-Setup-Guide)
-- Dev containers - visit [this guide](https://code.visualstudio.com/docs/devcontainers/containers)
-
-### One-click Install
-
-Render expects each button target branch to have a `render.yaml` at the repository root. The branch-ready Blueprint files live in `branches/<branch-name>/render.yaml` in a separate repo and can be copied to each corresponding branch root.
-
-| Option | What it deploys | `latest` | `stable` |
-| --- | --- | --- | --- |
-| **Sure - No AI** | Sure web, Sidekiq worker, Render Postgres, and Render Key Value. AI tokens are intentionally blank. | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/we-promise/sure-render-templates/tree/sure-no-ai-latest) | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/we-promise/sure-render-templates/tree/sure-no-ai) |
-| **Sure - Simple AI** | Sure with OpenAI-backed AI settings, pgvector-ready Postgres, Sidekiq, and Render Key Value. Render prompts for the OpenAI token. | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/we-promise/sure-render-templates/tree/sure-simple-ai-latest) | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/we-promise/sure-render-templates/tree/sure-simple-ai) |
-| **Sure - External AI** | Sure with external assistant settings plus AlphaClaw, which manages the OpenClaw gateway on Render. | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/we-promise/sure-render-templates/tree/sure-external-ai-latest) | [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/we-promise/sure-render-templates/tree/sure-external-ai) |
-
-[![Run on PikaPods](https://www.pikapods.com/static/run-button.svg)](https://www.pikapods.com/pods?run=sure)
-
-[![Deploy on Hostim](https://hostim.dev/img/deploy-button.svg)](https://console.hostim.dev/dashboard?preview=1&modal=1&template=sure)
-
-## License and Trademarks
-
-Maybe and Sure are both distributed under
-an [AGPLv3 license](https://github.com/we-promise/sure/blob/main/LICENSE).
-- "Maybe" is a trademark of Maybe Finance, Inc.
-- "Sure" is not, and refers to this community fork.
+本分支基于 Sure 社区延续的 Maybe Finance 项目，独立于 Maybe Finance Inc. 维护，采用 GNU AGPLv3 许可。[Maybe Finance 源项目](https://github.com/maybe-finance/maybe) · [许可证全文](LICENSE)
