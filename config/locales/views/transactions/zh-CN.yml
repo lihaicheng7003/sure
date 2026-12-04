@@ -1,6 +1,28 @@
 ---
 zh-CN:
   transactions:
+    calendar:
+      title: 日历
+      list: 列表
+      view_label: 交易视图
+      months: 日历月份
+      previous: 上个月
+      next: 下个月
+      back_to_current_month: 回到本月
+      posted: 仅显示已入账交易。税收优惠账户的流水只计笔数；其他账户的流水即使已从预算和报表中排除，仍参与金额汇总。
+      tax_advantaged_count_only: 税收优惠账户 · 仅计笔数
+      excluded_from_reports: 已从预算和报表中排除
+      missing_rates: "合计金额未包含缺少汇率的币种（%{currencies}）。"
+      unpriced: "缺少 %{currencies} 汇率"
+      rounding: "%{label}逐日显示时会舍入，月合计与逐日金额之和相差 %{difference}。"
+      empty: 本月没有符合条件的已入账交易
+      empty_day: 当天没有符合条件的已入账交易
+      count:
+        one: "%{count} 笔交易"
+        other: "%{count} 笔交易"
+      pages: 当天交易分页
+      previous_page: 上一页
+      next_page: 下一页
     bulk_updates:
       new:
         cancel: 取消

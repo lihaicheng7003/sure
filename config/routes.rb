@@ -631,6 +631,8 @@ Rails.application.routes.draw do
 
     collection do
       delete :clear_filter
+      get :calendar
+      get :calendar_day
       get :name_suggestions
       get :filters, to: "transactions/filters#show"
     end

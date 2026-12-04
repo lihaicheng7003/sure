@@ -14,6 +14,10 @@ export default class extends Controller {
   static targets = ["checkbox"];
 
   connect() {
+    this.sync();
+  }
+
+  sync() {
     // Server-rendered `checked` state is derived independently per checkbox
     // from the submitted query params, so a parent-only filter (e.g. an
     // incoming link that only names the parent category) renders the parent
@@ -22,15 +26,17 @@ export default class extends Controller {
     // children unchecked" and clear the parent.
     this.checkboxTargets.forEach((checkbox) => {
       if (checkbox.checked) {
-        this.#childCheckboxesFor(checkbox.dataset.categoryId).forEach((child) => {
-          child.checked = true;
-        });
+        this.#childCheckboxesFor(checkbox.dataset.categoryId).forEach(
+          (child) => {
+            child.checked = true;
+          },
+        );
       }
     });
 
     this.checkboxTargets.forEach((checkbox) => {
       if (checkbox.dataset.parentId) {
-        this.#syncParentState(checkbox.dataset.parentId);
+        this.#syncParentState(checkbox.dataset.parentId, false);
       }
     });
   }
@@ -53,10 +59,12 @@ export default class extends Controller {
 
   #childCheckboxesFor(parentId) {
     if (!parentId) return [];
-    return this.checkboxTargets.filter((cb) => cb.dataset.parentId === parentId);
+    return this.checkboxTargets.filter(
+      (cb) => cb.dataset.parentId === parentId,
+    );
   }
 
-  #syncParentState(parentId) {
+  #syncParentState(parentId, promote = true) {
     const parentCheckbox = this.checkboxTargets.find(
       (cb) => cb.dataset.categoryId === parentId,
     );
@@ -67,7 +75,9 @@ export default class extends Controller {
 
     const checkedCount = children.filter((cb) => cb.checked).length;
 
-    parentCheckbox.checked = checkedCount === children.length;
-    parentCheckbox.indeterminate = checkedCount > 0 && checkedCount < children.length;
+    // Restoring children from an applied query must not add the parent's own
+    // transactions. Only a user change may promote the parent selection.
+    if (promote) parentCheckbox.checked = checkedCount === children.length;
+    parentCheckbox.indeterminate = checkedCount > 0 && !parentCheckbox.checked;
   }
 }

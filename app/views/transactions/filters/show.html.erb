@@ -3,6 +3,11 @@
       in the DOM - a nested <form> would be invalid HTML. The inputs still
       submit with the outer form. %>
   <%= fields :q do |form| %>
-    <%= render "transactions/searches/menu", form: form %>
+    <% clear_path = if params[:view] == "calendar"
+         calendar_transactions_path(month: params[:month], locale: locale_from_param)
+       else
+         transactions_path(clear_filters: true, month: params[:month], locale: locale_from_param)
+       end %>
+    <%= render "transactions/searches/menu", form: form, clear_filters_path: clear_path %>
   <% end %>
 <% end %>

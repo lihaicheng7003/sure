@@ -1,6 +1,14 @@
 ---
 nl:
   transactions:
+    calendar:
+      title: Kalender
+      list: Lijst
+      view_label: Transactieweergave
+      months: Kalendermaand
+      previous: Vorige maand
+      next: Volgende maand
+      back_to_current_month: Terug naar deze maand
     bulk_deletions:
       create:
         part_transferred:

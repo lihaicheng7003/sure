@@ -88,6 +88,45 @@ class CategoryFilterCascadingTest < ApplicationSystemTestCase
     assert_selector "#" + dom_id(@child_two_transaction)
   end
 
+  test "dismissing a draft restores a partially selected category and its children" do
+    visit transactions_url(q: { categories: [ @child_one.name ] })
+    find("#transaction-filters-button").click
+    within "#transaction-filters-menu" do
+      click_button "Category"
+      check @child_two.name
+      assert_checked_field @parent.name
+    end
+    find("main h1").click
+    find("#transaction-filters-button").click
+    within "#transaction-filters-menu" do
+      assert_checked_field @child_one.name
+      assert_unchecked_field @child_two.name
+      assert_selector "input:indeterminate", id: find_field(@parent.name)[:id]
+      click_button "Apply"
+    end
+    assert_selector "#" + dom_id(@child_one_transaction)
+    assert_no_selector "#" + dom_id(@child_two_transaction)
+  end
+
+  test "searching after cancel preserves a child-only query even when all children were selected" do
+    parent_transaction = create_transaction("category purchase", Date.current, 90, category: @parent)
+    visit transactions_url(q: { categories: [ @child_one.name, @child_two.name ] })
+
+    find("#transaction-filters-button").click
+    within "#transaction-filters-menu" do
+      click_button "Category"
+      assert_unchecked_field @parent.name
+      click_button "Cancel"
+    end
+    find("#q_search").set("purchase").send_keys(:enter)
+    assert_current_path(/q%5Bsearch%5D=purchase/, ignore_query: false)
+    assert_selector "#" + dom_id(@child_one_transaction)
+    assert_no_selector "#" + dom_id(parent_transaction)
+    query = Rack::Utils.parse_nested_query(URI.parse(current_url).query).fetch("q")
+    assert_equal [ @child_one.name, @child_two.name ].sort, query.fetch("categories").sort
+    assert_equal "purchase", query.fetch("search")
+  end
+
   private
 
     def create_transaction(name, date, amount, category:)

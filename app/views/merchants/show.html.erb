@@ -44,7 +44,7 @@
           id: "merchant-transactions-search",
           scope: :q,
           method: :get,
-          data: { controller: "auto-submit-form" } do |form| %>
+          data: transaction_filter_form_data(@q) do |form| %>
       <%= hidden_field_tag :per_page, params[:per_page] %>
 
       <div class="flex gap-2">
@@ -53,7 +53,7 @@
               value: @q[:search],
               placeholder: t("transactions.searches.form.search_placeholder"),
               class: "grow",
-              data: { auto_submit_form_target: "auto" }
+              data: { action: "blur->transaction-filters#searchOnBlur keydown.enter->transaction-filters#searchOnEnter" }
             ) %>
 
         <%= render DS::Popover.new(variant: "button", no_padding: true) do |popover| %>

@@ -1,0 +1,9 @@
+<nav id="<%= id %>" class="flex min-w-0 flex-wrap items-center gap-1" aria-label="<%= aria_label %>"
+     data-controller="DS--calendar-navigation" data-action="turbo:click->DS--calendar-navigation#keepFocus">
+  <%= previous_link %>
+  <%= next_link %>
+  <h2 id="<%= id %>-heading" tabindex="-1" class="focus-ring ml-2 text-lg font-medium text-primary">
+    <time datetime="<%= month.strftime("%Y-%m") %>"><%= l(month, format: :month_year) %></time>
+  </h2>
+  <%= current_month_link unless month == Date.current.beginning_of_month %>
+</nav>

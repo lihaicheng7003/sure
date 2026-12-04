@@ -1,6 +1,14 @@
 ---
 id:
   transactions:
+    calendar:
+      title: Kalender
+      list: Daftar
+      view_label: Tampilan transaksi
+      months: Bulan kalender
+      previous: Bulan sebelumnya
+      next: Bulan berikutnya
+      back_to_current_month: Kembali ke bulan ini
     bulk_updates:
       new:
         cancel: Batal

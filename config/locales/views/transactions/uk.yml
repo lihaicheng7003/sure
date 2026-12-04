@@ -1,5 +1,13 @@
 uk:
   transactions:
+    calendar:
+      title: Календар
+      list: Список
+      view_label: Перегляд транзакцій
+      months: Місяць календаря
+      previous: Попередній місяць
+      next: Наступний місяць
+      back_to_current_month: Повернутися до поточного місяця
     bulk_updates:
       new:
         cancel: Скасувати

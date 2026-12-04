@@ -1,6 +1,14 @@
 ---
 vi:
   transactions:
+    calendar:
+      title: Lịch
+      list: Danh sách
+      view_label: Chế độ xem giao dịch
+      months: Tháng trên lịch
+      previous: Tháng trước
+      next: Tháng sau
+      back_to_current_month: Quay về tháng này
     bulk_updates:
       new:
         cancel: Hủy

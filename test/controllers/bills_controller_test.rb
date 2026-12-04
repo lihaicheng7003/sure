@@ -1120,7 +1120,8 @@ class BillsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_match "Paid on time", response.body
     assert_match "Still owed", response.body
-    assert_match Date.current.strftime("%B %Y"), response.body
+    assert_select "nav h2 time[datetime=?]", Date.current.strftime("%Y-%m"), text: I18n.l(Date.current, format: :month_year)
+    assert_select "nav a", text: "Today", count: 0
   end
 
   # The totals and the feed links used to sit loose on the page background,
@@ -1176,7 +1177,9 @@ class BillsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     limit_month = (Date.current + 13.months).beginning_of_month
-    assert_match limit_month.strftime("%B %Y"), response.body
+    assert_select "nav h2 time[datetime=?]", limit_month.strftime("%Y-%m")
+    assert_select "a[aria-label='Next month']", count: 0
+    assert_select "nav a[href=?]", bills_path(view: "calendar"), text: "Today"
   end
 
   test "the paycheck view prompts for income, then plans around it" do

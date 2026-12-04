@@ -1,4 +1,54 @@
 module TransactionsHelper
+  def transfer_only_totals?(totals)
+    totals.income_money.zero? && totals.expense_money.zero? &&
+      (totals.transfer_inflow_money.amount.positive? || totals.transfer_outflow_money.amount.positive?)
+  end
+
+  def transaction_calendar_month
+    (@calendar&.month || Transaction::Calendar.date("#{params[:month]}-01"))&.strftime("%Y-%m")
+  end
+
+  def transaction_calendar_params
+    { view: ("calendar" if @calendar), month: transaction_calendar_month }.compact
+  end
+
+  def transaction_filter_form_data(filters)
+    {
+      controller: "transaction-filters",
+      action: %w[
+        submit->transaction-filters#beforeSubmit
+        formdata->transaction-filters#prepare
+        DS--popover:close->transaction-filters#discard
+        turbo:before-cache@document->transaction-filters#discard
+      ].join(" "),
+      transaction_filters_accounts_value: filters.slice(:accounts, :account_ids).presence
+    }
+  end
+
+  def transaction_filter_account_selected?(account_id, name)
+    ids, names = @q.values_at(:account_ids, :accounts)
+    return names&.include?(name) if ids.blank?
+
+    ids.include?(account_id) && (names.blank? || names.include?(name))
+  end
+
+  def calendar_transaction_detail_path(transaction)
+    if (pair = transaction.transfer)
+      counterpart = pair.inflow_transaction_id == transaction.id ? pair.outflow_transaction : pair.inflow_transaction
+      return transfer_path(pair) if @accessible_account_ids.include?(counterpart&.entry&.account_id)
+    end
+
+    transaction_path(transaction.entry)
+  end
+
+  # Preserve active filters when the search is submitted before its lazy menu has loaded.
+  def transaction_filter_hidden_fields(filters)
+    safe_join(filters.flat_map do |key, value|
+      name = value.is_a?(Array) ? "q[#{key}][]" : "q[#{key}]"
+      Array(value).map { |item| hidden_field_tag(name, item, id: nil) }
+    end)
+  end
+
   # @param exclude [Array<String>] filter keys to leave out (e.g. the account
   #   tab doesn't apply to the account activity feed, which is already scoped
   #   to one account)
@@ -246,10 +296,22 @@ module TransactionsHelper
       can_reconcile_account?(entry.account)
   end
 
-  # The dashboard drill-down filters by account id, so its filter chips name
-  # the account rather than print the id. Memoized per request like the above.
+  def transaction_filter_accounts
+    @transaction_filter_accounts ||= Current.user.accessible_accounts.historical.alphabetically.order(:id).to_a
+  end
+
   def transaction_filter_account_name(account_id)
-    @transaction_filter_account_names ||= Current.user.accessible_accounts.pluck(:id, :name).to_h
+    @transaction_filter_account_names ||= begin
+      counts = transaction_filter_accounts.map(&:name).tally
+      prefixes = transaction_filter_accounts.map { |account| account.id.first(8) }.tally
+      transaction_filter_accounts.to_h do |account|
+        next [ account.id, account.name ] if counts[account.name] == 1
+
+        prefix = account.id.first(8)
+        identifier = prefixes[prefix] == 1 ? prefix : account.id
+        [ account.id, [ account.name, account.institution_name.presence, account.currency, identifier ].compact.join(" · ") ]
+      end
+    end
     @transaction_filter_account_names.fetch(account_id, account_id)
   end
 

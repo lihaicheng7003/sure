@@ -1,6 +1,28 @@
 ---
 en:
   transactions:
+    calendar:
+      title: Calendar
+      list: List
+      view_label: Transaction view
+      months: Calendar month
+      previous: Previous month
+      next: Next month
+      back_to_current_month: Back to this month
+      posted: Only posted transactions are shown. Tax-advantaged accounts count toward the number of transactions only. Other accounts contribute to the amounts even when an entry is excluded from budgets and reports.
+      tax_advantaged_count_only: Tax-advantaged account · counts toward the transaction count only
+      excluded_from_reports: Excluded from budgets and reports
+      missing_rates: "Totals are partial. No exchange rate is available for %{currencies}."
+      unpriced: "Missing rate: %{currencies}"
+      rounding: "%{label} rounding difference (monthly total minus displayed days): %{difference}."
+      empty: No posted transactions match this month
+      empty_day: No posted transactions match this day
+      count:
+        one: "%{count} transaction"
+        other: "%{count} transactions"
+      pages: Transactions for this day
+      previous_page: Previous page
+      next_page: Next page
     bulk_deletions:
       create:
         part_transferred:

@@ -2,6 +2,15 @@ class Transaction::Search
   include ActiveModel::Model
   include ActiveModel::Attributes
 
+  FAMILY_AMOUNT_SQL = "ABS(entries.amount * #{ExchangeRate.rate_sql(from: "entries.currency", to: ":family_currency", on: "entries.date")})".freeze
+
+  Totals = Data.define(:count, :excluded_scheduled_count, :income_money, :expense_money, :transfer_inflow_money, :transfer_outflow_money) do
+    def self.from_row(row, currency, count:, scheduled: 0)
+      new(count, scheduled, Money.new(row&.income_total || 0, currency), Money.new(row&.expense_total || 0, currency),
+        Money.new(row&.transfer_inflow_total || 0, currency), Money.new(row&.transfer_outflow_total || 0, currency))
+    end
+  end
+
   class << self
     # Filter by category, supporting the synthetic "Uncategorized" bucket and
     # its budget-tracking exclusions. Shared with EntrySearch (see
@@ -189,7 +198,7 @@ class Transaction::Search
   attribute :tags, array: true
   attribute :ai_status, array: true
   attribute :attachment_status, array: true
-  attribute :active_accounts_only, :boolean, default: true
+  attribute :active_accounts_only, :boolean
 
   attr_reader :family, :accessible_account_ids
 
@@ -209,7 +218,7 @@ class Transaction::Search
       # Scope to accessible accounts when provided (including an empty array, which should yield no results)
       query = query.where(entries: { account_id: accessible_account_ids }) unless accessible_account_ids.nil?
 
-      query = apply_active_accounts_filter(query, active_accounts_only)
+      query = apply_account_status_filter(query)
       query = self.class.apply_category_filter(query, categories, family)
       query = self.class.apply_type_filter(query, types)
       query = apply_status_filter(query, status)
@@ -256,49 +265,25 @@ class Transaction::Search
           scope = scope.where("entries.date <= ?", Date.current)
         end
 
-        # Exclude tax-advantaged accounts from totals calculation
         tax_advantaged_ids = family.tax_advantaged_account_ids
         scope = scope.where.not(accounts: { id: tax_advantaged_ids }) if tax_advantaged_ids.present?
-
-        # Left out, not counted at 1, when the currency has no rate.
-        rate = ExchangeRate.rate_sql(
-          from: "entries.currency",
-          to: ActiveRecord::Base.connection.quote(family.currency),
-          on: "entries.date"
-        )
-
-        result = scope
-                  .select(
-                    ActiveRecord::Base.sanitize_sql_array([
-                      "COALESCE(SUM(CASE WHEN entries.amount >= 0 AND transactions.kind NOT IN (?) THEN ABS(entries.amount * #{rate}) ELSE 0 END), 0) as expense_total",
-                      Transaction::TRANSFER_KINDS
-                    ]),
-                    ActiveRecord::Base.sanitize_sql_array([
-                      "COALESCE(SUM(CASE WHEN entries.amount < 0 AND transactions.kind NOT IN (?) THEN ABS(entries.amount * #{rate}) ELSE 0 END), 0) as income_total",
-                      Transaction::TRANSFER_KINDS
-                    ]),
-                    ActiveRecord::Base.sanitize_sql_array([
-                      "COALESCE(SUM(CASE WHEN entries.amount < 0 AND transactions.kind IN (?) THEN ABS(entries.amount * #{rate}) ELSE 0 END), 0) as transfer_inflow_total",
-                      Transaction::TRANSFER_KINDS
-                    ]),
-                    ActiveRecord::Base.sanitize_sql_array([
-                      "COALESCE(SUM(CASE WHEN entries.amount >= 0 AND transactions.kind IN (?) THEN ABS(entries.amount * #{rate}) ELSE 0 END), 0) as transfer_outflow_total",
-                      Transaction::TRANSFER_KINDS
-                    ]),
-                    "COUNT(entries.id) as transactions_count"
-                  )
-                  .take
-
-        Totals.new(
-          count: result&.transactions_count.to_i,
-          excluded_scheduled_count: excluded_scheduled_count,
-          income_money: Money.new((result&.income_total || 0), family.currency),
-          expense_money: Money.new((result&.expense_total || 0), family.currency),
-          transfer_inflow_money: Money.new((result&.transfer_inflow_total || 0), family.currency),
-          transfer_outflow_money: Money.new((result&.transfer_outflow_total || 0), family.currency)
-        )
+        result = amount_totals_scope(scope).take
+        Totals.from_row(result, family.currency, count: result&.transactions_count.to_i, scheduled: excluded_scheduled_count)
       end
     end
+  end
+
+  def posted_transactions_on(dates)
+    transactions_scope.excluding_pending.merge(Entry.excluding_scheduled).where(entries: { date: dates })
+  end
+
+  # A tax-advantaged account contributes to the list count but not its money
+  # totals. Group it separately so both numbers come from the same snapshot.
+  def posted_totals_by_day(dates)
+    count_only = Account.arel_table[:id].in(family.tax_advantaged_account_ids)
+    amount_totals_scope(posted_transactions_on(dates))
+      .select("entries.date AS posted_on", count_only.as("count_only"), "ARRAY_AGG(DISTINCT entries.currency) AS currencies")
+      .group("entries.date", "count_only")
   end
 
   # Generate cache key based on search filters and family state
@@ -316,7 +301,34 @@ class Transaction::Search
   end
 
   private
-    Totals = Data.define(:count, :excluded_scheduled_count, :income_money, :expense_money, :transfer_inflow_money, :transfer_outflow_money)
+    def amount_totals_scope(scope)
+      # Left out, not counted at 1, when the currency has no rate.
+      amount = family_amount_sql
+
+      scope.select(
+        ActiveRecord::Base.sanitize_sql_array([
+          "COALESCE(SUM(CASE WHEN entries.amount >= 0 AND transactions.kind NOT IN (?) THEN #{amount} ELSE 0 END), 0) as expense_total",
+          Transaction::TRANSFER_KINDS
+        ]),
+        ActiveRecord::Base.sanitize_sql_array([
+          "COALESCE(SUM(CASE WHEN entries.amount < 0 AND transactions.kind NOT IN (?) THEN #{amount} ELSE 0 END), 0) as income_total",
+          Transaction::TRANSFER_KINDS
+        ]),
+        ActiveRecord::Base.sanitize_sql_array([
+          "COALESCE(SUM(CASE WHEN entries.amount < 0 AND transactions.kind IN (?) THEN #{amount} ELSE 0 END), 0) as transfer_inflow_total",
+          Transaction::TRANSFER_KINDS
+        ]),
+        ActiveRecord::Base.sanitize_sql_array([
+          "COALESCE(SUM(CASE WHEN entries.amount >= 0 AND transactions.kind IN (?) THEN #{amount} ELSE 0 END), 0) as transfer_outflow_total",
+          Transaction::TRANSFER_KINDS
+        ]),
+        "COUNT(entries.id) as transactions_count"
+      )
+    end
+
+    def family_amount_sql
+      Arel.sql(ActiveRecord::Base.sanitize_sql_array([ FAMILY_AMOUNT_SQL, { family_currency: family.currency } ]))
+    end
 
     def look_ahead?
       return true if end_date.present?
@@ -326,13 +338,12 @@ class Transaction::Search
       false
     end
 
-    # Filter query to include only active accounts if requested
-    def apply_active_accounts_filter(query, active_accounts_only_filter)
-      if active_accounts_only_filter
-        query.where(accounts: { status: [ "draft", "active" ] })
-      else
-        query
-      end
+    def apply_account_status_filter(query)
+      return query if active_accounts_only == false
+
+      # An explicit account filter can target a retired account.
+      include_history = active_accounts_only.nil? && (accounts.present? || account_ids.present?)
+      query.where(accounts: { status: include_history ? Account::HISTORICAL_STATUSES : Account::VISIBLE_STATUSES })
     end
 
 

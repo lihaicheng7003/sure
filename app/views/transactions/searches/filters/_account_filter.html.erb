@@ -10,17 +10,19 @@
         }
       ) %>
   <div class="my-2" id="list" data-list-filter-target="list">
-    <% Current.user.accessible_accounts.alphabetically.each do |account| %>
-      <div class="filterable-item flex items-center gap-2 p-2" data-filter-name="<%= account.name %>">
-        <%= form.check_box :accounts,
+    <% transaction_filter_accounts.each do |account| %>
+      <% id = account.id %>
+      <% label = transaction_filter_account_name(id) %>
+      <div class="filterable-item flex items-center gap-2 p-2" data-filter-name="<%= label %>">
+        <%= form.check_box :account_ids,
                            {
                              multiple: true,
-                             checked: @q[:accounts]&.include?(account.name),
+                             checked: transaction_filter_account_selected?(id, account.name),
                              class: "checkbox checkbox--light"
                            },
-                           account.name,
+                           id,
                            nil %>
-        <%= form.label :accounts, account.name, value: account.name, class: "text-sm text-primary" %>
+        <%= form.label :account_ids, label, value: id, class: "text-sm text-primary" %>
       </div>
     <% end %>
   </div>

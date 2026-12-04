@@ -1,6 +1,14 @@
 ---
 ro:
   transactions:
+    calendar:
+      title: Calendar
+      list: Listă
+      view_label: Vizualizarea tranzacțiilor
+      months: Luna din calendar
+      previous: Luna precedentă
+      next: Luna următoare
+      back_to_current_month: Înapoi la luna curentă
     form:
       account: Cont
       account_prompt: Selectează un cont

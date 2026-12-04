@@ -1,6 +1,14 @@
 ---
 pl:
   transactions:
+    calendar:
+      title: Kalendarz
+      list: Lista
+      view_label: Widok transakcji
+      months: Miesiąc kalendarzowy
+      previous: Poprzedni miesiąc
+      next: Następny miesiąc
+      back_to_current_month: Wróć do bieżącego miesiąca
     activity_labels:
       buy: Kupno
       contribution: Wpłata

@@ -1,6 +1,14 @@
 ---
 ca:
   transactions:
+    calendar:
+      title: Calendari
+      list: Llista
+      view_label: Vista de transaccions
+      months: Mes del calendari
+      previous: Mes anterior
+      next: Mes següent
+      back_to_current_month: Torna al mes actual
     activity_labels:
       buy: Compra
       contribution: Aportació

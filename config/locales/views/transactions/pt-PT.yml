@@ -1,6 +1,14 @@
 ---
 pt-PT:
   transactions:
+    calendar:
+      title: Calendário
+      list: Lista
+      view_label: Vista de transações
+      months: Mês do calendário
+      previous: Mês anterior
+      next: Mês seguinte
+      back_to_current_month: Voltar ao mês atual
     bulk_updates:
       new:
         cancel: Cancelar

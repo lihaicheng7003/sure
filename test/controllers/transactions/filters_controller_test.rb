@@ -21,7 +21,7 @@ class Transactions::FiltersControllerTest < ActionDispatch::IntegrationTest
         headers: { "Turbo-Frame" => "transaction-filters" }
 
     assert_response :success
-    assert_select "input[type=checkbox][name='q[accounts][]'][value='#{account.name}'][checked]"
+    assert_select "input[type=checkbox][name='q[account_ids][]'][value=?][checked]", account.id
   end
 
   test "groups subcategories immediately after their parent in the category filter" do
@@ -39,11 +39,41 @@ class Transactions::FiltersControllerTest < ActionDispatch::IntegrationTest
     assert_equal parent_index + 1, child_index
   end
 
+  test "same-named accounts with the same ID prefix have distinct checkbox labels" do
+    ids = %w[face0000-0000-4000-8000-000000000012 face0000-0000-4000-8000-000000000048]
+    ids.each do |id|
+      @user.family.accounts.create!(id: id, owner: @user, name: "Everyday", institution_name: "Local Bank",
+        balance: 0, currency: "USD", accountable: Depository.new)
+    end
+    get filters_transactions_url(q: { accounts: [ "Everyday" ] }), headers: { "Turbo-Frame" => "transaction-filters" }
+
+    ids.each do |id|
+      checkbox = assert_select "input[name='q[account_ids][]'][value=?][checked]", id, count: 1
+      assert_select "label[for=?]", checkbox.first["id"], text: "Everyday · Local Bank · USD · #{id}"
+    end
+  end
+
   test "does not offer the balance updates filter, which only applies to an account's activity" do
     get filters_transactions_url, headers: { "Turbo-Frame" => "transaction-filters" }
 
     assert_response :success
     assert_select "#transaction-filters-menu button[data-id=?]", "balance_updates_filter", count: 0
+  end
+
+  test "same-named accounts are searchable by their linked bank name" do
+    synced = accounts(:connected)
+    synced.update!(owner: @user, name: "Everyday", institution_name: nil)
+    @user.family.accounts.create!(owner: @user, name: synced.name, balance: 0, currency: synced.currency, accountable: Depository.new)
+    plaid_account = plaid_accounts(:one)
+    AccountProvider.create!(account: synced, provider: plaid_account)
+    expected_label = "Everyday · #{plaid_account.plaid_item.name} · #{synced.currency} · #{synced.id.first(8)}"
+
+    get filters_transactions_url, headers: { "Turbo-Frame" => "transaction-filters" }
+
+    assert_response :success
+    assert_select "[data-filter-name=?]", expected_label do
+      assert_select "input[value=?]", synced.id
+    end
   end
 
   test "offers the attachment filter in the filter menu" do

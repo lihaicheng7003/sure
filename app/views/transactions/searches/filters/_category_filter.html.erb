@@ -1,5 +1,5 @@
 <%# locals: (form:) %>
-<div data-controller="list-filter category-filter">
+<div data-controller="list-filter category-filter" data-transaction-filters-target="group" data-action="reset->category-filter#sync">
   <%= render DS::SearchInput.new(
         variant: :embedded,
         placeholder: t(".filter_category"),

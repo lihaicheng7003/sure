@@ -1,6 +1,14 @@
 ---
 tr:
   transactions:
+    calendar:
+      title: Takvim
+      list: Liste
+      view_label: İşlem görünümü
+      months: Takvim ayı
+      previous: Önceki ay
+      next: Sonraki ay
+      back_to_current_month: Bu aya dön
     activity_labels:
       buy: Alış
       contribution: Katkı

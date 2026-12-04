@@ -48,27 +48,42 @@
     </div>
   </header>
 
-  <%= render "shared/exchange_rate_notes", family: Current.family %>
-  <%= render "summary", totals: @search.totals, transactions_count: @pagy.count %>
-  <% if Current.family.recurring_transactions_disabled? %>
-    <%= render "transactions/list", transactions: @transactions, projected_recurring: @projected_recurring, q: params[:q], pagy: @pagy %>
+  <% if preview_features_enabled? %>
+    <%= render DS::SegmentedControl.new(aria_label: t("transactions.calendar.view_label"), class: "self-start bg-surface-inset") do |control| %>
+      <% control.with_segment(t("transactions.calendar.list"), active: !@calendar, href: transactions_path(q: @q, month: transaction_calendar_month, locale: locale_from_param, filter_cleared: (@q.empty? ? 1 : nil))) %>
+      <% control.with_segment(t("transactions.calendar.title"), active: @calendar.present?, href: calendar_transactions_path(q: @q, month: transaction_calendar_month, locale: locale_from_param)) %>
+    <% end %>
+  <% end %>
+
+  <% if @calendar %>
+    <%= turbo_frame_tag "transaction-calendar", target: "_top", class: "flex flex-col gap-4",
+          data: { controller: "transaction-calendar",
+                  action: "turbo:submit-end@document->transaction-calendar#refreshAfterSubmit tag-select:saved@document->transaction-calendar#refreshAfterEdit" } do %>
+      <%= render "transactions/calendar", calendar: @calendar %>
+    <% end %>
   <% else %>
-    <%= render DS::Tabs.new(active_tab: params[:tab].presence || "transactions") do |tabs| %>
-      <% tabs.with_nav(classes: "max-w-fit") do |nav| %>
-        <% nav.with_btn(id: "transactions", label: t("transactions.show.tab_transactions"), classes: "px-6") %>
-        <% nav.with_btn(id: "upcoming", label: t("transactions.show.tab_upcoming"), classes: "px-6") %>
-      <% end %>
+    <%= render "shared/exchange_rate_notes", family: Current.family %>
+    <%= render "summary", totals: @search.totals, transactions_count: @pagy.count %>
+    <% if Current.family.recurring_transactions_disabled? %>
+      <%= render "transactions/list", transactions: @transactions, projected_recurring: @projected_recurring, q: params[:q], pagy: @pagy %>
+    <% else %>
+      <%= render DS::Tabs.new(active_tab: params[:tab].presence || "transactions") do |tabs| %>
+        <% tabs.with_nav(classes: "max-w-fit") do |nav| %>
+          <% nav.with_btn(id: "transactions", label: t("transactions.show.tab_transactions"), classes: "px-6") %>
+          <% nav.with_btn(id: "upcoming", label: t("transactions.show.tab_upcoming"), classes: "px-6") %>
+        <% end %>
 
-      <% tabs.with_panel(tab_id: "transactions") do %>
-        <div class="bg-container rounded-xl shadow-border-xs">
-          <%= render "transactions/list", transactions: @transactions, projected_recurring: @projected_recurring, q: params[:q], pagy: @pagy %>
-        </div>
-      <% end %>
+        <% tabs.with_panel(tab_id: "transactions") do %>
+          <div class="bg-container rounded-xl shadow-border-xs">
+            <%= render "transactions/list", transactions: @transactions, projected_recurring: @projected_recurring, q: params[:q], pagy: @pagy %>
+          </div>
+        <% end %>
 
-      <% tabs.with_panel(tab_id: "upcoming") do %>
-        <div class="bg-container rounded-xl shadow-border-xs">
-          <%= render "transactions/upcoming" %>
-        </div>
+        <% tabs.with_panel(tab_id: "upcoming") do %>
+          <div class="bg-container rounded-xl shadow-border-xs">
+            <%= render "transactions/upcoming" %>
+          </div>
+        <% end %>
       <% end %>
     <% end %>
   <% end %>

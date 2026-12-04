@@ -1,6 +1,14 @@
 ---
 de:
   transactions:
+    calendar:
+      title: Kalender
+      list: Liste
+      view_label: Transaktionsansicht
+      months: Kalendermonat
+      previous: Vorheriger Monat
+      next: Nächster Monat
+      back_to_current_month: Zurück zum aktuellen Monat
     unknown_name: Unbekannte Transaktion
     form:
       account: Konto

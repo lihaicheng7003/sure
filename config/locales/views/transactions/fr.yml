@@ -1,6 +1,14 @@
 ---
 fr:
   transactions:
+    calendar:
+      title: Calendrier
+      list: Liste
+      view_label: Vue des transactions
+      months: Mois du calendrier
+      previous: Mois précédent
+      next: Mois suivant
+      back_to_current_month: Revenir au mois en cours
     activity_labels:
       buy: Achat
       contribution: Contribution

@@ -1,6 +1,14 @@
 ---
 zh-TW:
   transactions:
+    calendar:
+      title: 日曆
+      list: 列表
+      view_label: 交易檢視
+      months: 日曆月份
+      previous: 上個月
+      next: 下個月
+      back_to_current_month: 回到本月
     bulk_updates:
       new:
         cancel: 取消

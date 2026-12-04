@@ -84,17 +84,13 @@ export default class extends Controller {
   };
 
   toggle = () => {
-    const nextShow = !this.show;
-    this.contentTarget.classList.toggle("hidden", !nextShow);
-    this.buttonTarget.setAttribute("aria-expanded", nextShow.toString());
-    if (nextShow) {
-      this.mountFrame();
-      this.update();
-      this.startAutoUpdate();
-      this.focusFirstElement();
-    } else {
-      this.stopAutoUpdate();
-    }
+    if (this.show) return this.close();
+    this.contentTarget.classList.remove("hidden");
+    this.buttonTarget.setAttribute("aria-expanded", "true");
+    this.mountFrame();
+    this.update();
+    this.startAutoUpdate();
+    this.focusFirstElement();
   };
 
   // Lazy panels (frameSrc value) get their <turbo-frame> on first open only;
@@ -120,9 +116,11 @@ export default class extends Controller {
   // Used as an action (a Cancel button in the panel), close() returns focus
   // to the trigger like Escape does, instead of dropping it to <body>.
   close(event) {
+    const wasOpen = this.show;
     this.contentTarget.classList.add("hidden");
     this.buttonTarget.setAttribute("aria-expanded", "false");
     this.stopAutoUpdate();
+    if (wasOpen) this.dispatch("close");
     if (event) this.buttonTarget.focus();
   }
 

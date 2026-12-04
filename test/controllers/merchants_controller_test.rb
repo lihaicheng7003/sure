@@ -129,6 +129,22 @@ class MerchantsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to merchant_path(@merchant, q: { search: "plan", categories: [ "Income" ] })
   end
 
+  test "the shared account filter narrows merchant spending to one same-named account" do
+    checking = accounts(:depository)
+    card = accounts(:credit_card)
+    card.update!(name: checking.name)
+    create_transaction(account: checking, name: "Netflix basic", merchant: @merchant, amount: 12)
+    create_transaction(account: card, name: "Netflix premium", merchant: @merchant, amount: 48)
+
+    get merchant_url(@merchant, q: { search: "Netflix", account_ids: [ card.id ] })
+    assert_response :success
+    assert_select "#merchant-transactions-search input[name='q[account_ids][]'][value=?][checked]", card.id
+    assert_select "dt", text: "Total spending" do |dt|
+      assert_equal "$48.00", dt.first.next_element.text.strip
+    end
+    assert_no_match "Netflix basic", response.body
+  end
+
   test "does not clear filters on another family's merchant" do
     other = families(:empty).merchants.create!(name: "Elsewhere")
 

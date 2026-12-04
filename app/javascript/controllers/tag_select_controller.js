@@ -237,13 +237,14 @@ export default class extends Controller {
     // Saves run one after another, never aborted: an aborted request may
     // still have been applied, and the next save's previous_tag_ids would
     // then miss it, so undoing a tag quickly would not undo it.
+    const eventTarget = this.element.closest("#drawer, #modal") || this.element;
     this.saveQueue = (this.saveQueue || Promise.resolve())
       .catch(() => {})
-      .then(() => this.saveSelection());
+      .then(() => this.saveSelection(eventTarget));
     return this.saveQueue;
   }
 
-  async saveSelection() {
+  async saveSelection(eventTarget) {
     const selected = new Set(this.selectedIds);
     // Unconfirmed tags are sent as changes again, whatever their saved state.
     const previous = new Set(this.savedIds);
@@ -285,6 +286,7 @@ export default class extends Controller {
       if (saved) {
         this.savedIds = selected;
         this.unconfirmedIds.clear();
+        this.dispatch("saved", { target: eventTarget });
       } else {
         changedIds.forEach((id) => this.unconfirmedIds.add(id));
       }

@@ -4,7 +4,10 @@ class TransactionsController < ApplicationController
 
   before_action :set_entry_for_unlock, only: :unlock
   before_action :set_entry_for_tags, only: :update_tags
+  before_action :require_preview_features!, only: %i[calendar calendar_day]
   before_action :store_params!, only: :index
+  before_action :load_transaction_search, only: %i[index calendar calendar_day]
+  before_action :set_index_header, only: %i[index calendar]
 
   helper_method :new_transaction_idempotency_key
 
@@ -21,10 +24,6 @@ class TransactionsController < ApplicationController
   end
 
   def index
-    @q = search_params
-    @accessible_account_ids = Current.user.accessible_accounts.pluck(:id)
-    @search = Transaction::Search.new(Current.family, filters: @q, accessible_account_ids: @accessible_account_ids)
-
     base_scope = @search.transactions_scope
                        .reverse_chronological
                        .includes(
@@ -75,12 +74,6 @@ class TransactionsController < ApplicationController
     # Preload which entries on this page are split parents (have children) to avoid N+1
     @split_parent_entry_ids = Entry.split_parent_ids_among(entry_ids)
 
-    # Counts what the categorize wizard can act on, so read-only shares don't
-    # keep the "Categorize" menu item visible.
-    @uncategorized_count = Rails.cache.fetch(uncategorized_count_cache_key) do
-      Current.annotatable_entries.uncategorized_transactions.count
-    end
-
     # Load projected recurring transactions for next 10 days. Only the IDs are
     # cached: cached ActiveRecord objects outlive schema changes across
     # upgrades and raise MissingAttributeError for columns added since.
@@ -99,8 +92,23 @@ class TransactionsController < ApplicationController
       Current.family.recurring_transactions.accessible_by(Current.user)
                     .where(id: projected_recurring_ids).includes(merchant: { logo_attachment: :blob }).to_a
     end
+  end
 
-    @breadcrumbs = [ [ t("breadcrumbs.home"), root_path ], [ t("breadcrumbs.transactions"), nil ] ]
+  def calendar
+    @calendar = Transaction::Calendar.new(@search, month: params[:month])
+    render :index
+  end
+
+  def calendar_day
+    @day = Transaction::Calendar.date(params[:date])
+    return head :bad_request unless @day
+
+    entries = @search.posted_transactions_on(@day).order("entries.created_at DESC, entries.id DESC")
+                     .preload(:category, entry: :account, transfer_as_inflow: { outflow_transaction: :entry },
+                              transfer_as_outflow: { inflow_transaction: :entry })
+    @pagy, @transactions = pagy(entries, limit: safe_per_page(20))
+    @tax_advantaged_account_ids = Current.family.tax_advantaged_account_ids.to_set
+    render layout: false if turbo_frame_request?
   end
 
   def clear_filter
@@ -113,9 +121,13 @@ class TransactionsController < ApplicationController
     # Add flag to indicate filters were explicitly cleared
     updated_params["filter_cleared"] = "1" if updated_params["q"].blank?
 
+    if params[:view] == "calendar"
+      return redirect_to calendar_transactions_path(month: params[:month], q: updated_params["q"], locale: locale_from_param)
+    end
+
     Current.session.update!(prev_transaction_page_params: updated_params)
 
-    redirect_to transactions_path(updated_params)
+    redirect_to transactions_path(updated_params.merge(month: params[:month], locale: locale_from_param))
   end
 
   def create
@@ -846,6 +858,21 @@ class TransactionsController < ApplicationController
       end
 
       permitted
+    end
+
+    def load_transaction_search
+      @q = search_params
+      @accessible_account_ids = Current.user.accessible_accounts.pluck(:id)
+      @search = Transaction::Search.new(Current.family, filters: @q, accessible_account_ids: @accessible_account_ids)
+    end
+
+    def set_index_header
+      # Counts what the categorize wizard can act on, so read-only shares don't
+      # keep the "Categorize" menu item visible.
+      @uncategorized_count = Rails.cache.fetch(uncategorized_count_cache_key) do
+        Current.annotatable_entries.uncategorized_transactions.count
+      end
+      @breadcrumbs = [ [ t("breadcrumbs.home"), root_path ], [ t("breadcrumbs.transactions"), nil ] ]
     end
 
     # Permitted search filters from the q param, with blank values and

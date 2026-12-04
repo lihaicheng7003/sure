@@ -1,6 +1,14 @@
 ---
 nb:
   transactions:
+    calendar:
+      title: Kalender
+      list: Liste
+      view_label: Transaksjonsvisning
+      months: Kalendermåned
+      previous: Forrige måned
+      next: Neste måned
+      back_to_current_month: Tilbake til denne måneden
     form:
       account: Konto
       account_prompt: Velg en konto

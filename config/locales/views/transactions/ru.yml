@@ -1,6 +1,14 @@
 ---
 ru:
   transactions:
+    calendar:
+      title: Календарь
+      list: Список
+      view_label: Вид операций
+      months: Месяц календаря
+      previous: Предыдущий месяц
+      next: Следующий месяц
+      back_to_current_month: Вернуться к текущему месяцу
     activity_labels:
       buy: Покупка
       contribution: Пополнение

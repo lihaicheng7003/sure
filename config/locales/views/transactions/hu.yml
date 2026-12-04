@@ -1,6 +1,14 @@
 ---
 hu:
   transactions:
+    calendar:
+      title: Naptár
+      list: Lista
+      view_label: Tranzakciók nézete
+      months: Naptári hónap
+      previous: Előző hónap
+      next: Következő hónap
+      back_to_current_month: Vissza az aktuális hónaphoz
     bulk_updates:
       new:
         cancel: Mégse
