@@ -1,3 +1,4 @@
+<% today = Date.current %>
 <div class="space-y-4 pb-6 lg:pb-12">
   <%= render "bills/view_switcher", active: "calendar" %>
 
@@ -6,13 +7,9 @@
     <% unless @at_forward_limit %>
       <% nav.with_next_link(href: bills_path(view: "calendar", month: @month.next_month.strftime("%Y-%m"), locale: locale_from_param), label: t(".next_month")) %>
     <% end %>
-    <% nav.with_current_month_link(href: bills_path(view: "calendar", locale: locale_from_param), label: t(".today")) %>
+    <% nav.with_current_month_link(href: bills_path(view: "calendar", locale: locale_from_param), label: t("transactions.calendar.back_to_current_month")) %>
   <% end %>
 
-  <%# A section like the overview's: the tray, a heading with the month's count,
-      and one card holding the totals, the grid (an agenda below md) and the
-      feed. The totals and the feed links used to sit loose on the page
-      background either side of it. %>
   <%= render DS::Section.new(title: t("bills.index.title"), count: @month_bill_count, divided: false) do %>
     <div class="px-4 py-3 border-b border-subdued space-y-0.5">
       <p class="text-sm text-secondary privacy-sensitive">
@@ -25,8 +22,7 @@
       <% end %>
     </div>
 
-    <%# Month grid: desktop and tablet. %>
-    <div class="hidden md:block p-2">
+    <div class="hidden p-2 @2xl:block" data-bills-month-grid>
       <div class="grid grid-cols-7 text-xs font-medium text-secondary uppercase">
         <% (0..6).each do |offset| %>
           <div class="px-2 py-1"><%= t("date.abbr_day_names")[offset] %></div>
@@ -35,10 +31,12 @@
       <div class="grid grid-cols-7 gap-px bg-alpha-black-100 theme-dark:bg-alpha-white-200 rounded-lg overflow-hidden">
         <% (@grid_start..@grid_end).each do |day| %>
           <% in_month = day.between?(@month, @month.end_of_month) %>
-          <div class="bg-container min-h-24 p-1.5 space-y-1 <%= "opacity-40" unless in_month %>">
-            <p class="text-xs <%= day == Date.current ? "font-bold text-link" : "text-secondary" %>">
-              <%= day.day %>
-            </p>
+          <div class="min-w-0 min-h-24 space-y-1 bg-container p-1.5 <%= "opacity-40" unless in_month %>" data-bills-date="<%= day.iso8601 %>">
+            <% if in_month && day == today %>
+              <%= render "shared/calendar_today", date: day, layout: :grid %>
+            <% else %>
+              <%= tag.time(day.day, datetime: day.iso8601, class: "block text-xs text-secondary") %>
+            <% end %>
             <% (@by_day[day] || []).sort_by { |occurrence| -occurrence.resolved_expected_amount }.each do |occurrence| %>
               <%= render "bills/calendar_chip", occurrence: occurrence %>
             <% end %>
@@ -47,20 +45,24 @@
       </div>
     </div>
 
-    <%# Mobile: an agenda list of the month's days that actually have bills,
-        not a shrunken grid. %>
-    <div class="md:hidden divide-y divide-subdued">
-      <% month_days = (@month..@month.end_of_month).select { |day| @by_day[day].present? } %>
+    <div class="divide-y divide-subdued @2xl:hidden" data-bills-agenda>
+      <% month_days = (@month..@month.end_of_month).select { |day| day == today || @by_day[day].present? } %>
       <% if month_days.empty? %>
         <p class="p-4 text-sm text-secondary"><%= t(".empty_month") %></p>
       <% else %>
         <% month_days.each do |day| %>
-          <div class="p-3 space-y-1.5">
-            <p class="text-xs font-medium <%= day == Date.current ? "text-link" : "text-secondary" %> uppercase">
-              <%= l(day, format: :long) %>
-            </p>
-            <% @by_day[day].sort_by { |occurrence| -occurrence.resolved_expected_amount }.each do |occurrence| %>
-              <%= render "bills/calendar_chip", occurrence: occurrence %>
+          <div class="p-3 space-y-1.5" data-bills-date="<%= day.iso8601 %>">
+            <% if day == today %>
+              <%= render "shared/calendar_today", date: day, layout: :agenda %>
+            <% else %>
+              <%= tag.time(l(day, format: :long), datetime: day.iso8601, class: "block text-xs font-medium uppercase text-secondary") %>
+            <% end %>
+            <% if @by_day[day].present? %>
+              <% @by_day[day].sort_by { |occurrence| -occurrence.resolved_expected_amount }.each do |occurrence| %>
+                <%= render "bills/calendar_chip", occurrence: occurrence %>
+              <% end %>
+            <% else %>
+              <p class="text-xs text-secondary"><%= t("shared.calendar.no_bills_today") %></p>
             <% end %>
           </div>
         <% end %>

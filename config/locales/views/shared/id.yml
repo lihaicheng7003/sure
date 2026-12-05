@@ -4,6 +4,10 @@ id:
     self_hostable:
       redis_configured: "Redis sekarang telah dikonfigurasi dengan benar! Anda kini dapat menyiapkan aplikasi Sure Anda."
   shared:
+    calendar:
+      today: "Hari ini"
+      no_bills_today: "Tidak ada tagihan yang jatuh tempo hari ini."
+      no_posted_transactions: "Tidak ada transaksi tercatat yang cocok dengan filter pada hari ini."
     preview: Pratinjau
     dot_separator: "·"
     sync_toast:

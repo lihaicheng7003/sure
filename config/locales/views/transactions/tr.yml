@@ -245,6 +245,7 @@ tr:
         type: Tür
     searches:
       filters:
+        amount_currency_hint: "Filtre, tutarları her işlemin orijinal para biriminde karşılaştırır. Toplamlar hanenin para biriminde gösterilir."
         account_filter:
           filter_accounts: Hesapları filtrele
         amount_filter:

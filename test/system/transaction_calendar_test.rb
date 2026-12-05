@@ -8,6 +8,52 @@ class TransactionCalendarTest < ApplicationSystemTestCase
     sign_in user
   end
 
+  test "both calendars mark the family's today in the grid and the narrow agenda" do
+    user = users(:family_member)
+    user.update!(show_sidebar: true, show_ai_sidebar: true)
+    user.family.update!(timezone: "America/Los_Angeles")
+    travel_to Time.utc(2025, 1, 1, 0, 30) do
+      today = Date.new(2024, 12, 31)
+      add("Today's posted payment", today, 12)
+      selector = "time[data-calendar-today][datetime='2024-12-31']"
+
+      page.current_window.resize_to(1800, 900)
+      visit calendar_transactions_path(month: "2024-12", q: { search: "posted payment" })
+      within "a[aria-current='date']" do
+        assert_selector "#{selector} [aria-hidden='true'] > span:first-child", exact_text: "31"
+        assert_selector "#{selector} span[title='Today']", exact_text: "Today"
+      end
+      assert_selector "#total-expense", exact_text: "$12.00"
+
+      page.current_window.resize_to(1280, 900)
+      within "a[aria-current='date']" do
+        assert_selector "#{selector} > span[aria-hidden='true']", text: /December 31, 2024\s+Today/
+      end
+
+      page.current_window.resize_to(390, 844)
+      visit calendar_transactions_path(month: "2024-12", q: { search: "No matching payment" })
+      page.scroll_to(find(selector, visible: :all), align: :center)
+      assert_selector "#{selector}[aria-current='date']", count: 1
+      assert_text "No posted transactions match this day"
+      assert_selector "#total-transactions", exact_text: "0"
+      assert_no_selector "#transaction-calendar-days a"
+
+      visit bills_path(view: "calendar", month: "2024-12")
+      page.scroll_to(find("[data-bills-agenda] #{selector}", visible: :all), align: :center)
+      assert_selector "[data-bills-agenda] #{selector}", count: 1
+      assert_text "No bills due today."
+      page.current_window.resize_to(1800, 900)
+      assert_selector "[data-bills-month-grid] #{selector} [aria-hidden='true'] > span:first-child", exact_text: "31"
+      assert_selector "[data-bills-month-grid] #{selector} span[title='Today']", exact_text: "Today"
+      assert_no_selector "[data-bills-agenda]", visible: :visible
+
+      find("#bills-month-next").click
+      assert_text "January 2025"
+      assert_no_selector "[data-calendar-today]", visible: :all
+      assert_link "Back to this month"
+    end
+  end
+
   test "filtered calendar switches from desktop month grid to a phone agenda and opens the same day" do
     users(:family_member).update!(show_sidebar: true, show_ai_sidebar: true)
     page.current_window.resize_to(1800, DEFAULT_VIEWPORT_HEIGHT)
@@ -60,6 +106,7 @@ class TransactionCalendarTest < ApplicationSystemTestCase
       assert_selector "h2", exact_text: I18n.l(@account.family.local_date, format: :month_year)
       assert_no_link "Back to this month"
     end
+    page.scroll_to(find("#transaction-search-filters", visible: :all), align: :center)
     assert_selector "#transaction-search-filters", text: category.name
   end
 

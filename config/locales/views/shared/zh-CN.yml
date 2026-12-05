@@ -4,6 +4,10 @@ zh-CN:
     self_hostable:
       redis_configured: Redis 现已正确配置！您现在可以设置您的 Sure 应用了。
   shared:
+    calendar:
+      today: "今天"
+      no_bills_today: "今天没有到期账单。"
+      no_posted_transactions: "当天没有符合条件的已入账交易"
     dot_separator: "·"
     confirm_modal:
       accept: 确认

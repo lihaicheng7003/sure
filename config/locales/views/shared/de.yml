@@ -1,6 +1,10 @@
 ---
 de:
   shared:
+    calendar:
+      today: "Heute"
+      no_bills_today: "Heute sind keine Rechnungen fällig."
+      no_posted_transactions: "Keine gebuchten Transaktionen für diesen Tag entsprechen dem Filter."
     confirm_modal:
       accept: Bestätigen
       body_html: "<p>Diese Entscheidung kann nicht rückgängig gemacht werden</p>"

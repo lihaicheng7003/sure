@@ -38,9 +38,13 @@
           <% day_transfers = transfers || transfer_only_totals?(day) %>
           <%= link_to calendar_day_transactions_path(date: date.iso8601, q: @q, locale: locale_from_param), data: { turbo_frame: "drawer", turbo_prefetch: false },
                 class: "focus-ring block min-w-0 space-y-1 bg-container p-3 hover:bg-surface-hover focus-visible:-outline-offset-2 @2xl:min-h-24 @2xl:p-1.5", aria: { current: ("date" if date == today) } do %>
-            <time datetime="<%= date.iso8601 %>" class="block text-xs <%= date == today ? "font-bold text-link" : "font-medium text-secondary" %>">
-              <span class="@2xl:sr-only"><%= l(date, format: :long) %></span><span class="hidden @2xl:inline" aria-hidden="true"><%= date.day %></span>
-            </time>
+            <% if date == today %>
+              <%= render "shared/calendar_today", date: date, layout: :responsive, current: false %>
+            <% else %>
+              <time datetime="<%= date.iso8601 %>" class="block text-xs font-medium text-secondary">
+                <span class="@2xl:sr-only"><%= l(date, format: :long) %></span><span class="hidden @2xl:inline" aria-hidden="true"><%= date.day %></span>
+              </time>
+            <% end %>
             <span class="block text-xs text-secondary privacy-sensitive"><%= t(".count", count: day.count) %></span>
             <div class="flex flex-wrap gap-x-3 text-xs tabular-nums privacy-sensitive @2xl:block">
               <p class="break-words text-success"><%= t(day_transfers ? "transactions.summary.inflow" : "transactions.summary.income") %> <%= (day_transfers ? day.transfer_inflow_money : day.income_money).format %></p>
@@ -51,9 +55,14 @@
               <span class="text-xs text-warning"><%= t(".unpriced", currencies: missing.join(", ")) %></span>
             <% end %>
           <% end %>
+        <% elsif date == today && today.beginning_of_month == calendar.month %>
+          <div class="min-w-0 space-y-1 bg-container p-3 @2xl:min-h-24 @2xl:p-1.5">
+            <%= render "shared/calendar_today", date: date, layout: :responsive %>
+            <p class="text-xs text-secondary @2xl:hidden"><%= t("shared.calendar.no_posted_transactions") %></p>
+          </div>
         <% elsif date.month == calendar.month.month %>
           <div class="hidden min-h-24 bg-container p-1.5 text-xs @2xl:block">
-            <%= tag.time(date.day, datetime: date.iso8601, class: date == today ? "font-bold text-link" : "text-secondary", aria: { current: ("date" if date == today) }) %>
+            <%= tag.time(date.day, datetime: date.iso8601, class: "text-secondary") %>
           </div>
         <% else %>
           <div aria-hidden="true" class="hidden min-h-24 bg-container p-1.5 text-xs text-subdued @2xl:block"><%= date.day %></div>

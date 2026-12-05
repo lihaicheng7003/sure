@@ -336,6 +336,7 @@ nl:
         unexpected_error: "Onverwachte fout tijdens conversie: %{error}"
     searches:
       filters:
+        amount_currency_hint: "Het filter vergelijkt bedragen in de oorspronkelijke valuta van elke transactie. Totalen worden weergegeven in de valuta van je huishouden."
         balance_updates_filter:
           always_shown: Altijd getoond, ingesteld in
           hint: Alleen voor deze weergave. Om ze altijd te tonen, zet je ze aan in

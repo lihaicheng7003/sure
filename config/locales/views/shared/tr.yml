@@ -5,6 +5,10 @@ tr:
       redis_configured: Redis artık düzgün şekilde yapılandırıldı! Artık Sure uygulamanızı
         kurabilirsiniz.
   shared:
+    calendar:
+      today: "Bugün"
+      no_bills_today: "Bugün vadesi gelen fatura yok."
+      no_posted_transactions: "Bu gün için filtrelerle eşleşen kaydedilmiş işlem yok."
     dot_separator: "·"
     cancel: İptal
     confirm_modal:

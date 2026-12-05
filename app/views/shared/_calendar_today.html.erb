@@ -1,0 +1,16 @@
+<%# locals: (date:, layout:, current: true) %>
+<% label = t("shared.calendar.today") %>
+<% full_date = l(date, format: :long) %>
+<%= tag.time datetime: date.iso8601, class: "block text-xs font-medium text-primary",
+             aria: { current: ("date" if current) }, data: { calendar_today: true } do %>
+  <span class="sr-only"><%= full_date %></span>
+  <span class="flex flex-wrap items-center gap-x-1 gap-y-1" aria-hidden="true">
+    <% if layout != :agenda %>
+      <%= tag.span date.day, class: ("hidden @2xl:inline" if layout == :responsive) %>
+    <% end %>
+    <% if layout != :grid %>
+      <%= tag.span full_date, class: ("@2xl:hidden" if layout == :responsive) %>
+    <% end %>
+    <%= render DS::Pill.new(label: label, tone: :info, style: :filled, marker: false, wrap: true) %>
+  </span>
+<% end %>

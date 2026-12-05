@@ -441,13 +441,13 @@ class BillsController < ApplicationController
 
       occurrences = Current.family.recurring_occurrences
                            .where(recurring_transaction_id: payable_series_ids)
-                           .due_between(@grid_start, @grid_end)
+                           .effective_due_between(@grid_start, @grid_end)
                            .includes(recurring_transaction: { merchant: { logo_attachment: :blob } })
                            .to_a
       preload_allocation_sums(occurrences)
 
-      @by_day = occurrences.group_by(&:due_on)
-      month_occurrences = occurrences.select { |occurrence| occurrence.due_on.between?(@month, @month.end_of_month) }
+      @by_day = occurrences.group_by(&:effective_due_on)
+      month_occurrences = @by_day.values_at(*@month.all_month).compact.flatten(1)
       @month_bill_count = month_occurrences.size
       @month_expected, @month_unconvertible = total_of(month_occurrences) { |occurrence| occurrence.resolved_expected_amount_money }
       @month_paid, _ = total_of(month_occurrences) { |occurrence| occurrence.confirmed_allocated_money }

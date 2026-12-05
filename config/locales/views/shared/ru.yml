@@ -5,6 +5,10 @@ ru:
       redis_configured: Redis теперь настроен правильно! Вы можете настроить своё
         приложение Sure.
   shared:
+    calendar:
+      today: "Сегодня"
+      no_bills_today: "На сегодня нет счетов к оплате."
+      no_posted_transactions: "Нет проведённых операций, соответствующих фильтрам за этот день."
     dot_separator: "·"
     cancel: Отмена
     confirm_modal:

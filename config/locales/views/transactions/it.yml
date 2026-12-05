@@ -287,6 +287,7 @@ it:
         unexpected_error: "Errore imprevisto durante la conversione: %{error}"
     searches:
       filters:
+        amount_currency_hint: "Il filtro confronta gli importi nella valuta originale di ogni transazione. I totali sono mostrati nella valuta del nucleo familiare."
         account_filter:
           filter_accounts: Filtra conti
         category_filter:

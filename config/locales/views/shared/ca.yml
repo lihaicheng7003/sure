@@ -5,6 +5,10 @@ ca:
       redis_configured: Redis ja està configurat correctament! Ara pots configurar
         la teva aplicació Sure.
   shared:
+    calendar:
+      today: "Avui"
+      no_bills_today: "Avui no venç cap factura."
+      no_posted_transactions: "Cap transacció comptabilitzada coincideix amb aquest dia."
     dot_separator: "·"
     cancel: Cancel·la
     confirm_modal:

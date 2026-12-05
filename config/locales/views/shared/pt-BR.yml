@@ -4,6 +4,10 @@ pt-BR:
     self_hostable:
       redis_configured: O Redis agora está configurado corretamente! Você já pode configurar sua aplicação Sure.
   shared:
+    calendar:
+      today: "Hoje"
+      no_bills_today: "Nenhuma conta vence hoje."
+      no_posted_transactions: "Nenhuma transação lançada corresponde aos filtros para este dia."
     preview: Prévia
     exchange_rate_notes:
       missing:

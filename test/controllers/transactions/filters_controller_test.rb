@@ -12,6 +12,8 @@ class Transactions::FiltersControllerTest < ActionDispatch::IntegrationTest
     assert_select "turbo-frame#transaction-filters" do
       assert_select "#transaction-filters-menu"
     end
+    assert_select "input[name='q[amount]'][aria-describedby='transaction-amount-currency-hint']"
+    assert_select "#transaction-amount-currency-hint", text: I18n.t("transactions.searches.filters.amount_currency_hint")
   end
 
   test "preserves active filters as checked state" do

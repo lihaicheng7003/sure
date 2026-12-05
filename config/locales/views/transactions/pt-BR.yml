@@ -380,6 +380,7 @@ pt-BR:
         unexpected_error: "Erro inesperado durante a conversão: %{error}"
     searches:
       filters:
+        amount_currency_hint: "O filtro compara os valores na moeda original de cada transação. Os totais são exibidos na moeda da família."
         balance_updates_filter:
           always_shown: Sempre exibidas, conforme definido em
           hint: Somente nesta visualização. Para exibi-las sempre, ative-as em

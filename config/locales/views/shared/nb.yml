@@ -1,6 +1,10 @@
 ---
 nb:
   shared:
+    calendar:
+      today: "I dag"
+      no_bills_today: "Ingen regninger forfaller i dag."
+      no_posted_transactions: "Ingen bokførte transaksjoner samsvarer med filtrene for denne dagen."
     dot_separator: "·"
     confirm_modal:
       accept: Bekreft

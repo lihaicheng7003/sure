@@ -17,7 +17,7 @@ class DS::Pill < DesignSystemComponent
   }.freeze
 
   attr_reader :label, :tone, :style, :size, :show_dot, :dot_only, :title, :icon, :marker, :custom_color,
-              :truncate, :label_testid, :icon_size, :mono
+              :truncate, :wrap, :label_testid, :icon_size, :mono
 
   # Generic inline pill primitive. Two modes:
   #
@@ -56,6 +56,7 @@ class DS::Pill < DesignSystemComponent
   # - `truncate: true` lets the pill shrink inside a `min-w-0` parent and
   #   ellipsize its label instead of overflowing (dense table cells like the
   #   transaction row's category column). Default pills stay `shrink-0`.
+  # - `wrap: true` keeps the full label readable in narrow containers.
   # - `label_testid:` stamps `data-testid` on the label span for system /
   #   controller tests that need to target the text node.
   # - `icon_size:` passes through to the icon helper (default "xs"; the
@@ -63,7 +64,7 @@ class DS::Pill < DesignSystemComponent
   # - `mono: true` applies `font-mono` for technical labels (queue names,
   #   IDs, latencies) where tabular alignment aids scanning.
   def initialize(label: nil, tone: :violet, style: :soft, size: :sm, show_dot: nil, dot_only: false, title: nil, icon: nil, marker: true, custom_color: nil,
-                 truncate: false, label_testid: nil, icon_size: "xs", mono: false)
+                 truncate: false, wrap: false, label_testid: nil, icon_size: "xs", mono: false)
     resolved_tone = SEMANTIC_TONE_ALIASES.fetch(tone.to_sym, tone.to_sym)
     @label = label || I18n.t("ds.pill.default_label", default: "Beta")
     @tone = TONES.include?(resolved_tone) ? resolved_tone : :violet
@@ -78,6 +79,7 @@ class DS::Pill < DesignSystemComponent
     @marker = marker
     @custom_color = custom_color
     @truncate = truncate
+    @wrap = wrap
     @label_testid = label_testid
     @icon_size = icon_size
     @mono = mono
@@ -166,10 +168,8 @@ class DS::Pill < DesignSystemComponent
   def container_classes
     base = [
       "inline-flex items-center align-middle font-medium",
-      # Truncating pills must be allowed to shrink (and let the label span
-      # ellipsize); everything else keeps its intrinsic width.
-      truncate ? "max-w-full min-w-0" : "whitespace-nowrap shrink-0",
-      "border leading-none"
+      truncate || wrap ? "max-w-full min-w-0" : "whitespace-nowrap shrink-0",
+      wrap ? "border leading-tight" : "border leading-none"
     ]
     base << "font-mono" if mono
 

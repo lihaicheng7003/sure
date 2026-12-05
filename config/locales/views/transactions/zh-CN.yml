@@ -16,7 +16,6 @@ zh-CN:
       unpriced: "缺少 %{currencies} 汇率"
       rounding: "%{label}逐日显示时会舍入，月合计与逐日金额之和相差 %{difference}。"
       empty: 本月没有符合条件的已入账交易
-      empty_day: 当天没有符合条件的已入账交易
       count:
         one: "%{count} 笔交易"
         other: "%{count} 笔交易"
@@ -341,6 +340,7 @@ zh-CN:
         unexpected_error: 转换过程中发生意外错误：%{error}
     searches:
       filters:
+        amount_currency_hint: "筛选按每笔交易的原币金额比较。汇总以家庭币种显示。"
         balance_updates_filter:
           always_shown: 已始终显示，设置位于
           hint: 仅对当前视图生效。如需始终显示，请开启

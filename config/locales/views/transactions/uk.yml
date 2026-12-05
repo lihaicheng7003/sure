@@ -307,6 +307,7 @@ uk:
         unexpected_error: "Несподівана помилка під час перетворення: %{error}"
     searches:
       filters:
+        amount_currency_hint: "Фільтр порівнює суми в початковій валюті кожної операції. Підсумки показано у валюті домогосподарства."
         account_filter:
           filter_accounts: Фільтрувати рахунки
         category_filter:

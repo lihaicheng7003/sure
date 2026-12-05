@@ -254,6 +254,7 @@ ru:
         type: Тип
     searches:
       filters:
+        amount_currency_hint: "Фильтр сравнивает суммы в исходной валюте каждой операции. Итоги показаны в валюте семьи."
         account_filter:
           filter_accounts: Фильтр по счетам
         amount_filter:

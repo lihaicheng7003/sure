@@ -4,6 +4,10 @@ en:
     self_hostable:
       redis_configured: "Redis is now configured properly! You can now setup your Sure application."
   shared:
+    calendar:
+      today: "Today"
+      no_bills_today: "No bills due today."
+      no_posted_transactions: "No posted transactions match this day"
     preview: Preview
     exchange_rate_notes:
       missing:

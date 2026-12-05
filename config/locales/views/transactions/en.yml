@@ -16,7 +16,6 @@ en:
       unpriced: "Missing rate: %{currencies}"
       rounding: "%{label} rounding difference (monthly total minus displayed days): %{difference}."
       empty: No posted transactions match this month
-      empty_day: No posted transactions match this day
       count:
         one: "%{count} transaction"
         other: "%{count} transactions"
@@ -396,6 +395,7 @@ en:
         unexpected_error: "Unexpected error during conversion: %{error}"
     searches:
       filters:
+        amount_currency_hint: "This filter compares amounts in each transaction’s original currency. Totals are shown in your household currency."
         balance_updates_filter:
           always_shown: Always shown, as set in
           hint: For this view only. To always show them, turn them on in

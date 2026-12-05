@@ -63,6 +63,7 @@ ro:
       transactions: tranzacții
     searches:
       filters:
+        amount_currency_hint: "Filtrul compară sumele în moneda inițială a fiecărei tranzacții. Totalurile sunt afișate în moneda gospodăriei."
         amount_filter:
           equal_to: Egal cu
           greater_than: Mai mare decât

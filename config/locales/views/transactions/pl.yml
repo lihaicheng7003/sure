@@ -255,6 +255,7 @@ pl:
         type: Typ
     searches:
       filters:
+        amount_currency_hint: "Filtr porównuje kwoty w oryginalnej walucie każdej transakcji. Sumy są wyświetlane w walucie gospodarstwa domowego."
         account_filter:
           filter_accounts: Filtruj konta
         amount_filter:

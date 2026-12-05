@@ -4,6 +4,10 @@ zh-TW:
     self_hostable:
       redis_configured: Redis 已經設定好了！現在可以開始設定您的 Sure 應用程式。
   shared:
+    calendar:
+      today: "今天"
+      no_bills_today: "今天沒有到期帳單。"
+      no_posted_transactions: "當天沒有符合條件的已入帳交易"
     dot_separator: "·"
     preview: 預覽
     sync_toast:

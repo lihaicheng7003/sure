@@ -245,6 +245,7 @@ ca:
         type: Tipus
     searches:
       filters:
+        amount_currency_hint: "El filtre compara els imports en la moneda original de cada transacció. Els totals es mostren en la moneda del grup."
         amount_filter:
           equal_to: Igual a
           greater_than: Major que

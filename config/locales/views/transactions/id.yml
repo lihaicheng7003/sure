@@ -330,6 +330,7 @@ id:
         unexpected_error: "Kesalahan tak terduga saat konversi: %{error}"
     searches:
       filters:
+        amount_currency_hint: "Filter membandingkan nominal dalam mata uang asli setiap transaksi. Total ditampilkan dalam mata uang rumah tangga."
         balance_updates_filter:
           always_shown: Selalu ditampilkan, sesuai pengaturan di
           hint: Hanya untuk tampilan ini. Agar selalu ditampilkan, aktifkan di

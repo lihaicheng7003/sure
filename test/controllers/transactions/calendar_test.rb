@@ -39,10 +39,14 @@ class Transactions::CalendarTest < ActionDispatch::IntegrationTest
     LanguagesHelper::SUPPORTED_LOCALES.each do |locale|
       missing = keys.reject { |key| I18n.exists?("transactions.calendar.#{key}", locale, fallback: false) }
       assert_empty missing, "Missing calendar controls in #{locale}"
+      %w[shared.calendar.today shared.calendar.no_posted_transactions shared.calendar.no_bills_today transactions.searches.filters.amount_currency_hint].each do |key|
+        assert I18n.exists?(key, locale, fallback: false), "Missing #{key} in #{locale}"
+      end
     end
 
     @user.update!(locale: "fr")
     get calendar_transactions_url(month: "2024-12")
+    assert_select "html[lang='fr']"
     assert_select "nav[aria-label='Mois du calendrier']" do
       assert_select "a[aria-label='Mois précédent']"
       assert_select "a[aria-label='Mois suivant']"

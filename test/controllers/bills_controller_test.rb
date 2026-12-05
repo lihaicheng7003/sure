@@ -1121,7 +1121,37 @@ class BillsControllerTest < ActionDispatch::IntegrationTest
     assert_match "Paid on time", response.body
     assert_match "Still owed", response.body
     assert_select "nav h2 time[datetime=?]", Date.current.strftime("%Y-%m"), text: I18n.l(Date.current, format: :month_year)
-    assert_select "nav a", text: "Today", count: 0
+    assert_select "nav a", text: "Back to this month", count: 0
+  end
+
+  test "the calendar shows a bill snoozed across months on its effective date and includes it in that month's totals" do
+    travel_to Time.utc(2027, 1, 3, 12) do
+      original = Date.new(2026, 12, 26)
+      today = Date.current
+      series = declare_bill(name: "Snoozed bill", amount: 30, due: original)
+      series.recurring_occurrences.destroy_all
+      occurrence = series.recurring_occurrences.create!(family: @family, currency: "USD", original_due_on: original, due_on: original)
+      occurrence.snooze!(today)
+      chip = "a[href='#{recurring_occurrence_path(occurrence)}']"
+
+      get bills_url(view: "calendar")
+      assert_response :success
+      %w[data-bills-month-grid data-bills-agenda].each do |layout|
+        assert_select "[#{layout}] [data-bills-date='#{today}'] #{chip}", text: /Snoozed bill/, count: 1
+      end
+      assert_select "p.privacy-sensitive", text: I18n.t("bills.calendar.month_totals", expected: money_string(30), paid: money_string(0))
+      assert_select "[data-bills-agenda]", text: /No bills due today/, count: 0
+
+      RecurringTransaction::Allocator.new(occurrence).allocate!(amount: "30")
+      get bills_url(view: "calendar")
+      assert_select "p.privacy-sensitive", text: I18n.t("bills.calendar.month_totals", expected: money_string(30), paid: money_string(30))
+
+      get bills_url(view: "calendar", month: original.strftime("%Y-%m"))
+      assert_response :success
+      assert_select "[data-bills-date='#{original}'] #{chip}", count: 0
+      assert_select "p.privacy-sensitive", text: I18n.t("bills.calendar.month_totals", expected: money_string(0), paid: money_string(0))
+      assert_equal original, occurrence.reload.due_on
+    end
   end
 
   # The totals and the feed links used to sit loose on the page background,
@@ -1179,7 +1209,7 @@ class BillsControllerTest < ActionDispatch::IntegrationTest
     limit_month = (Date.current + 13.months).beginning_of_month
     assert_select "nav h2 time[datetime=?]", limit_month.strftime("%Y-%m")
     assert_select "a[aria-label='Next month']", count: 0
-    assert_select "nav a[href=?]", bills_path(view: "calendar"), text: "Today"
+    assert_select "nav a[href=?]", bills_path(view: "calendar"), text: "Back to this month"
   end
 
   test "the paycheck view prompts for income, then plans around it" do

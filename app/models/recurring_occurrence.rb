@@ -32,7 +32,6 @@ class RecurringOccurrence < ApplicationRecord
 
   scope :open_status, -> { where(status: :scheduled) }
   scope :closed, -> { where.not(status: :scheduled) }
-  scope :due_between, ->(from, to) { where(due_on: from..to) }
 
   # The family's open bill occurrences due within `dates`, with their confirmed
   # allocation sums and their series' spending shares loaded in grouped
@@ -115,6 +114,8 @@ class RecurringOccurrence < ApplicationRecord
   # effective_due_on as SQL, for queries that select by it. GREATEST skips a
   # NULL snoozed_until the way compact does below.
   EFFECTIVE_DUE_ON_SQL = "GREATEST(recurring_occurrences.due_on, recurring_occurrences.snoozed_until)".freeze
+
+  scope :effective_due_between, ->(from, to) { where("#{EFFECTIVE_DUE_ON_SQL} BETWEEN ? AND ?", from, to) }
 
   # Snoozing postpones the presentation-level due date without rewriting the
   # schedule.

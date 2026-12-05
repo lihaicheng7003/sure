@@ -1,6 +1,10 @@
 ---
 ro:
   shared:
+    calendar:
+      today: "Astăzi"
+      no_bills_today: "Astăzi nu este scadentă nicio factură."
+      no_posted_transactions: "Nicio tranzacție înregistrată nu corespunde filtrelor pentru această zi."
     dot_separator: "·"
     confirm_modal:
       accept: Confirmă

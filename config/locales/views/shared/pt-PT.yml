@@ -4,6 +4,10 @@ pt-PT:
     self_hostable:
       redis_configured: "O Redis está agora configurado corretamente! Pode agora configurar a sua aplicação Sure."
   shared:
+    calendar:
+      today: "Hoje"
+      no_bills_today: "Nenhuma fatura vence hoje."
+      no_posted_transactions: "Nenhuma transação contabilizada corresponde aos filtros para este dia."
     preview: Preview
     dot_separator: "·"
     sync_toast:

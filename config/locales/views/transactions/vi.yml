@@ -286,6 +286,7 @@ vi:
         unexpected_error: "Lỗi không mong muốn trong quá trình chuyển đổi: %{error}"
     searches:
       filters:
+        amount_currency_hint: "Bộ lọc so sánh số tiền theo đơn vị tiền tệ gốc của mỗi giao dịch. Tổng số được hiển thị theo đơn vị tiền tệ của hộ gia đình."
         date_filter:
           start_date: "Ngày bắt đầu"
           end_date: "Ngày kết thúc"

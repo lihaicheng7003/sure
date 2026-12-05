@@ -297,6 +297,7 @@ pt-PT:
         unexpected_error: "Erro inesperado durante a conversão: %{error}"
     searches:
       filters:
+        amount_currency_hint: "O filtro compara os montantes na moeda original de cada transação. Os totais são apresentados na moeda do agregado familiar."
         account_filter:
           filter_accounts: Filtrar contas
         category_filter:

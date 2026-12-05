@@ -355,6 +355,7 @@ es:
         unexpected_error: 'Error inesperado durante la conversión: %{error}'
     searches:
       filters:
+        amount_currency_hint: "El filtro compara los importes en la moneda original de cada transacción. Los totales se muestran en la moneda del hogar."
         account_filter:
           filter_accounts: Filtrar cuentas
         category_filter:

@@ -280,6 +280,7 @@ hu:
         unexpected_error: "Váratlan hiba a konverzió során: %{error}"
     searches:
       filters:
+        amount_currency_hint: "A szűrő a tranzakciók eredeti pénznemében hasonlítja össze az összegeket. Az összesítések a háztartás pénznemében jelennek meg."
         date_filter:
           start_date: "Kezdő dátum"
           end_date: "Záró dátum"

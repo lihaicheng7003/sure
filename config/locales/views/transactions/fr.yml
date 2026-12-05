@@ -251,6 +251,7 @@ fr:
         type: Type
     searches:
       filters:
+        amount_currency_hint: "Le filtre compare les montants dans la devise d’origine de chaque transaction. Les totaux sont affichés dans la devise du foyer."
         balance_updates_filter:
           always_shown: Toujours affichées, comme réglé dans les
           hint: Pour cet affichage seulement. Pour toujours les afficher, activez-les dans les

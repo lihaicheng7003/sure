@@ -287,6 +287,7 @@ zh-TW:
         unexpected_error: 轉換過程中發生非預期的錯誤：%{error}
     searches:
       filters:
+        amount_currency_hint: "篩選按每筆交易的原幣金額比較。總計以家庭幣別顯示。"
         account_filter:
           filter_accounts: 篩選帳戶
         category_filter:

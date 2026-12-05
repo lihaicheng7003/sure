@@ -4,6 +4,10 @@ hu:
     self_hostable:
       redis_configured: "A Redis most megfelelően van konfigurálva! Mostantól beállíthatod a Sure alkalmazásodat."
   shared:
+    calendar:
+      today: "Ma"
+      no_bills_today: "Ma nincs esedékes számla."
+      no_posted_transactions: "Erre a napra nincs a szűrőknek megfelelő könyvelt tranzakció."
     dot_separator: "·"
     confirm_modal:
       accept: Megerősítés

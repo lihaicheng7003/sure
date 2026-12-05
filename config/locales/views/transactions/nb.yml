@@ -164,6 +164,7 @@ nb:
         other: Kategoriser (%{count})
     searches:
       filters:
+        amount_currency_hint: "Filteret sammenligner beløp i den opprinnelige valutaen for hver transaksjon. Totalene vises i husstandens valuta."
         amount_filter:
           equal_to: Lik
           greater_than: Større enn

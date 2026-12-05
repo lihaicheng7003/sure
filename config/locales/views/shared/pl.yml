@@ -5,6 +5,10 @@ pl:
       redis_configured: Redis jest teraz poprawnie skonfigurowany! Możesz teraz skonfigurować
         aplikację Sure.
   shared:
+    calendar:
+      today: "Dzisiaj"
+      no_bills_today: "Na dziś nie przypada termin płatności żadnego rachunku."
+      no_posted_transactions: "Brak zaksięgowanych transakcji spełniających kryteria dla tego dnia."
     cancel: Anuluj
     confirm_modal:
       accept: Potwierdź

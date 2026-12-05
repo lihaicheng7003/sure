@@ -4,6 +4,10 @@ vi:
     self_hostable:
       redis_configured: "Redis đã được cấu hình đúng! Bây giờ bạn có thể thiết lập ứng dụng Sure của mình."
   shared:
+    calendar:
+      today: "Hôm nay"
+      no_bills_today: "Không có hóa đơn đến hạn hôm nay."
+      no_posted_transactions: "Không có giao dịch đã hạch toán nào khớp với bộ lọc trong ngày này."
     dot_separator: "·"
     confirm_modal:
       accept: Xác nhận

@@ -28,7 +28,7 @@
         </nav>
       <% end %>
     <% else %>
-      <%= render DS::EmptyState.new(icon: "calendar", title: t("transactions.calendar.empty_day")) %>
+      <%= render DS::EmptyState.new(icon: "calendar", title: t("shared.calendar.no_posted_transactions")) %>
     <% end %>
   <% end %>
 <% end %>

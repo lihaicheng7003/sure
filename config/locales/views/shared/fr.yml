@@ -4,6 +4,10 @@ fr:
     self_hostable:
       redis_configured: Redis est maintenant correctement configuré ! Vous pouvez maintenant configurer votre application Sure.
   shared:
+    calendar:
+      today: "Aujourd’hui"
+      no_bills_today: "Aucune facture n’est due aujourd’hui."
+      no_posted_transactions: "Aucune transaction comptabilisée ne correspond aux filtres pour ce jour."
     dot_separator: "·"
     cancel: Annuler
     confirm_modal:
