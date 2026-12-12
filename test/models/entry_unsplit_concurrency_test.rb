@@ -103,10 +103,12 @@ class EntryUnsplitConcurrencyTest < ActiveSupport::TestCase
   end
 
   test "deleting a split while a part's transfer is confirmed keeps both or removes both" do
+    owner = @family.users.create!(first_name: "Owner", email: "owner-#{SecureRandom.uuid}@example.com", password: user_password_test)
+    @checking.update!(owner:)
     5.times do
       parent, transfer = split_with_part_transfer(status: "pending")
 
-      race(split_action: -> { parent.destroy_unless_split_part_transferred! }, other: -> { transfer.confirm! }, other_may_raise: ActiveRecord::RecordNotFound)
+      race(split_action: -> { parent.destroy_by_user!(owner) }, other: -> { transfer.confirm! }, other_may_raise: ActiveRecord::RecordNotFound)
 
       ActiveRecord::Base.uncached do
         if Entry.exists?(parent.id)

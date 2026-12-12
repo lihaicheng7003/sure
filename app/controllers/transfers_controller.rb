@@ -106,12 +106,19 @@ class TransfersController < ApplicationController
     begin
       # The transfer row before any leg, the order unlinking, confirm! and
       # Entry#unsplit! take them in, so an edit racing an unlink cannot deadlock.
-      @transfer.with_edit_lock do
+      refresh = Entry::Removal.for_transfer(@transfer, user: Current.user, both: true, editing: true) do |plan|
         update_transfer_status
-        update_transfer_fees_and_amount
+        update_transfer_fees_and_amount(plan)
         update_transfer_details
         update_investment_contribution
+        plan.refresh.after_commit
+        plan.refresh
       end
+      flash[:alert] = t("ledger_removal.balance_pending") if refresh.failed?
+    rescue Entry::Removal::Forbidden
+      return redirect_after_unsaved_update(t("accounts.not_authorized"))
+    rescue Entry::Removal::Conflict, Entry::SplitPartTransferredError
+      return redirect_after_unsaved_update(t("ledger_removal.conflict"))
     rescue Transfer::Removed
       return redirect_after_unsaved_update(t(".removed"))
     rescue ActiveRecord::LockWaitTimeout, ActiveRecord::Deadlocked => e
@@ -155,13 +162,7 @@ class TransfersController < ApplicationController
   end
 
   def destroy
-    return unless require_account_permission!(unlink_permission_account, redirect_path: transactions_url)
-
-    # Records a rejection, so neither the next sync's auto-match nor a
-    # provider's linker pairs the same two transactions again. Locked first, in
-    # Reject's order, so the two cannot deadlock on the row and the rejection.
-    @transfer.with_lock { @transfer.reject! }
-    redirect_back_or_to transactions_url, notice: t(".success")
+    reject_transfer
   end
 
   def mark_as_recurring
@@ -257,20 +258,27 @@ class TransfersController < ApplicationController
     end
 
     def reject_transfer
-      return unless require_account_permission!(unlink_permission_account, redirect_path: transactions_url)
-
       @view_ctx = view_ctx_from_referer
-      # Locked, so a confirmation landing meanwhile cannot change what the
-      # rejection undoes after the response was chosen.
+      in_place = false
       begin
-        in_place = @transfer.with_edit_lock do
-          rejection_redraws_in_place?.tap { @transfer.reject! }
+        refresh = Entry::Removal.for_transfer(@transfer, user: Current.user) do |plan|
+          plan.verify_form!(params[:removal_token], rejecting? ? :reject : :unlink, @transfer)
+          in_place = rejecting? && rejection_redraws_in_place?
+          plan.unlink!(reject: true)
+          plan.refresh
         end
+        flash[:alert] = t("ledger_removal.balance_pending") if refresh.failed?
+      rescue Entry::Removal::Forbidden
+        return redirect_after_unsaved_update(t("accounts.not_authorized"))
+      rescue Entry::Removal::Conflict, Entry::SplitPartTransferredError
+        return redirect_after_unsaved_update(t("ledger_removal.conflict"))
+      rescue Entry::Removal::Stale
+        return redirect_after_unsaved_update(t("ledger_removal.stale"))
       rescue Transfer::Removed
-        return redirect_after_unsaved_update(t(".removed"))
+        return redirect_after_unsaved_update(t("transfers.update.removed"))
       rescue ActiveRecord::LockWaitTimeout, ActiveRecord::Deadlocked => e
         Rails.logger.error("Failed to reject transfer #{@transfer.id}: #{e.message}")
-        return redirect_after_unsaved_update(t(".busy"))
+        return redirect_after_unsaved_update(t("transfers.update.busy"))
       end
 
       respond_to do |format|
@@ -280,7 +288,7 @@ class TransfersController < ApplicationController
           if @redrawn_entries.any?
             render :reject
           else
-            stream_redirect_to(request.referer.presence || transactions_url)
+            stream_redirect_back_or_to(transactions_url, notice: t(".success"))
           end
         end
       end
@@ -344,23 +352,6 @@ class TransfersController < ApplicationController
       "global"
     end
 
-    # Unlinking (reject/destroy) needs write access to one endpoint, plus every
-    # account holding a fee transaction, since destroying the transfer deletes
-    # those fees. Returns the account to run the permission check against: the
-    # first one the user cannot write to, or a writable endpoint.
-    def unlink_permission_account
-      endpoints = [ @transfer.from_account, @transfer.to_account ].compact
-      fee_accounts = Account.where(id: @transfer.fee_transactions.joins(:entry).select("entries.account_id")).to_a
-      writable_ids = Current.family.accounts.writable_by(Current.user)
-                       .where(id: (endpoints + fee_accounts).map(&:id))
-                       .pluck(:id).to_set
-
-      writable_endpoint = endpoints.find { |account| writable_ids.include?(account.id) }
-      return endpoints.first unless writable_endpoint
-
-      fee_accounts.find { |account| !writable_ids.include?(account.id) } || writable_endpoint
-    end
-
     def transfer_params
       params.require(:transfer).permit(:from_account_id, :to_account_id, :amount, :date, :name, :excluded, :exchange_rate, :source_fee_amount, :destination_fee_amount, tag_ids: [])
     end
@@ -404,11 +395,7 @@ class TransfersController < ApplicationController
     end
 
     def update_transfer_status
-      if transfer_update_params[:status] == "rejected"
-        @transfer.reject!
-      elsif transfer_update_params[:status] == "confirmed"
-        @transfer.confirm!
-      end
+      @transfer.confirm! if transfer_update_params[:status] == "confirmed"
     end
 
     def update_investment_contribution
@@ -439,15 +426,15 @@ class TransfersController < ApplicationController
       end
     end
 
-    def update_transfer_fees_and_amount
+    def update_transfer_fees_and_amount(plan)
       new_amount = transfer_update_params[:amount]
-      new_source_fee = transfer_update_params[:source_fee_amount]
-      new_destination_fee = transfer_update_params[:destination_fee_amount]
+      new_source_fee = fee_amount(:source_fee_amount)
+      new_destination_fee = fee_amount(:destination_fee_amount)
 
       current_source_fee = @transfer.derived_source_fee_amount
       current_destination_fee = @transfer.derived_destination_fee_amount
-      source_fee_changed = new_source_fee.present? && new_source_fee.to_d != current_source_fee
-      dest_fee_changed = new_destination_fee.present? && new_destination_fee.to_d != current_destination_fee
+      source_fee_changed = new_source_fee.present? && new_source_fee != current_source_fee
+      dest_fee_changed = new_destination_fee.present? && new_destination_fee != current_destination_fee
       # A split part's amount belongs to the split: changing it here would make
       # the parts stop adding up to the parent.
       amount_changed = new_amount.present? && new_amount.to_d != @transfer.amount.to_d && !split_part_leg?
@@ -466,22 +453,22 @@ class TransfersController < ApplicationController
                       .exchange_to(@transfer.to_account.currency, date: @transfer.date)
         inflow_entry.amount = -(converted.amount)
         inflow_entry.save!
+        plan.refresh.add(outflow_entry.account)
+        plan.refresh.add(inflow_entry.account)
       end
 
       if source_fee_changed
-        update_fee_transaction(
+        update_fee_transaction(plan,
           account: @transfer.from_account,
-          old_fee: current_source_fee,
-          new_fee: new_source_fee.to_d,
+          new_fee: new_source_fee,
           name: "Transfer fee — #{@transfer.name}"
         )
       end
 
       if dest_fee_changed
-        update_fee_transaction(
+        update_fee_transaction(plan,
           account: @transfer.to_account,
-          old_fee: current_destination_fee,
-          new_fee: new_destination_fee.to_d,
+          new_fee: new_destination_fee,
           name: "Transfer fee — #{@transfer.name}"
         )
       end
@@ -493,16 +480,23 @@ class TransfersController < ApplicationController
       [ @transfer.outflow_transaction, @transfer.inflow_transaction ].any? { |transaction| transaction.entry.split_child? }
     end
 
-    def update_fee_transaction(account:, old_fee:, new_fee:, name:)
-      if old_fee > 0 && new_fee > 0
-        fee_tx = @transfer.fee_transactions.find { |t| t.entry.account_id == account.id }
-        if fee_tx
-          fee_tx.entry.update!(amount: new_fee)
-        end
-      elsif old_fee > 0 && new_fee == 0
-        fee_tx = @transfer.fee_transactions.find { |t| t.entry.account_id == account.id }
-        fee_tx&.destroy!
-      elsif old_fee == 0 && new_fee > 0
+    def fee_amount(key)
+      value = transfer_update_params[key]
+      return if value.blank?
+
+      # A malformed number must not become a destructive zero via to_d.
+      amount = BigDecimal(value.to_s, exception: false)
+      raise Entry::Removal::Conflict unless amount&.finite? && !amount.negative?
+      amount
+    end
+
+    def update_fee_transaction(plan, account:, new_fee:, name:)
+      existing = plan.fees.select { |fee| fee.account_id == account.id }
+      raise Entry::Removal::Conflict if existing.many?
+
+      if existing.any?
+        plan.edit_fee!(existing.first, new_fee)
+      elsif new_fee.positive?
         fee_category = account.family.categories.find_or_create_by!(name: I18n.t("models.category.defaults.fees"))
         fee_tx = Transaction.new(
           kind: "standard",
@@ -516,6 +510,7 @@ class TransfersController < ApplicationController
         )
         fee_tx.save!
         @transfer.fee_transactions << fee_tx
+        plan.refresh.add(account)
       end
     end
 end

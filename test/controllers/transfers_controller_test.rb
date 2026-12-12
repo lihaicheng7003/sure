@@ -644,7 +644,7 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     transfer = Transfer.find_by!(inflow_transaction_id: inflow.entryable_id)
     fee = attach_fee(transfer, account: accounts(:depository))
 
-    delete transfer_url(transfer)
+    delete transfer_url(transfer), params: { removal_token: Entry::Removal::Review.for_form(transfer, user: users(:family_admin)).token(:unlink, transfer) }
 
     assert Entry.exists?(outflow.id) && Entry.exists?(inflow.id)
     assert_not Transaction.exists?(fee.id)
@@ -954,7 +954,7 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     transfer = transfers(:one)
     attach_fee(transfer, account: accounts(:depository))
 
-    patch transfer_url(transfer), params: { transfer: { status: "rejected" } }, as: :turbo_stream,
+    patch transfer_url(transfer), params: { transfer: { status: "rejected" }, removal_token: Entry::Removal::Review.for_form(transfer, user: users(:family_admin)).token(:reject, transfer) }, as: :turbo_stream,
       headers: { "Referer" => transactions_url }
 
     assert_select "turbo-stream[action=redirect][target=?]", transactions_url
@@ -1161,12 +1161,37 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     assert Transaction.exists?(unwritable_fee.id)
   end
 
+  test "a one-sided viewer can review an owned fee and unlink without opening the private account" do
+    private_account = member_loan
+    transfer = cross_owner_transfer(outflow_account: accounts(:depository), inflow_account: private_account, status: "confirmed")
+    fee = attach_fee(transfer, account: accounts(:depository))
+    debit = transfer.outflow_transaction.entry
+    credit = transfer.inflow_transaction.entry
+    credit.update!(name: "Hidden recipient")
+
+    get transactions_url
+    assert_select "##{dom_id(debit)} a[data-clickable-row-target=link][href=?]", transaction_path(debit)
+    get transaction_url(debit)
+    assert_response :ok
+    assert_not_includes response.body, "Hidden recipient"
+    assert_not_includes response.body, private_account.name
+    selector = "form[action='#{transfer_path(transfer)}']"
+    assert_select "#{selector} button", text: I18n.t("transfers.show.delete")
+    token = css_select("#{selector} input[name=removal_token]").sole["value"]
+    delete transfer_url(transfer), params: { removal_token: token }
+
+    assert_not Transfer.exists?(transfer.id)
+    assert_not Transaction.exists?(fee.id)
+    assert Entry.exists?(debit.id)
+    assert Entry.exists?(credit.id)
+  end
+
   test "can reject a match from one side when its fees sit in a writable account" do
     transfer = cross_owner_transfer(outflow_account: accounts(:depository), inflow_account: member_loan)
     fee = attach_fee(transfer, account: accounts(:depository))
 
     assert_difference -> { Transfer.count } => -1, -> { RejectedTransfer.count } => 1 do
-      patch transfer_url(transfer), params: { transfer: { status: "rejected" } }
+      patch transfer_url(transfer), params: { transfer: { status: "rejected" }, removal_token: Entry::Removal::Review.for_form(transfer, user: users(:family_admin)).token(:reject, transfer) }
     end
 
     assert_not Transaction.exists?(fee.id)

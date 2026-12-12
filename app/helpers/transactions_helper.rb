@@ -31,6 +31,17 @@ module TransactionsHelper
     ids.include?(account_id) && (names.blank? || names.include?(name))
   end
 
+  # The transfer drawer needs the receiving account. A one-sided viewer can
+  # still review and remove the link from the transaction they can see.
+  def transaction_row_path(entry, in_split_group:)
+    transaction = entry.entryable
+    if transaction.transfer? && transaction.transfer && pending_transfer_match(transaction).counterpart_visible?
+      return transfer_path(transaction.transfer)
+    end
+
+    in_split_group ? entry_path(entry, grouped: true) : entry_path(entry)
+  end
+
   def calendar_transaction_detail_path(transaction)
     if (pair = transaction.transfer)
       counterpart = pair.inflow_transaction_id == transaction.id ? pair.outflow_transaction : pair.inflow_transaction

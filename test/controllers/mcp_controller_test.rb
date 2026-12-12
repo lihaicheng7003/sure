@@ -992,6 +992,40 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  %w[unmatch_transfer review_transfer].each do |tool|
+    test "#{tool} needs a current review to remove fees and can replay a completed receipt" do
+      pair = transfers(:one)
+      fee = create_transaction(amount: 3)
+      pair.fee_transactions << fee.transaction
+      args = { transfer_id: pair.id }
+      args[:action] = "reject" if tool == "review_transfer"
+
+      with_mcp_env do
+        assert ledger_call(1, tool, args.merge(dry_run: true))["dry_run"]
+        assert_equal "confirmation_required", ledger_call(2, tool, args)["error"]
+        preview = ledger_call(3, tool, args.merge(confirmed: false))
+        assert_includes preview.fetch("review"), "3.0 USD"
+        approved = args.merge(confirmed: true, operation_token: preview.fetch("operation_token"))
+        fee.update!(amount: 19)
+        assert_equal "stale_review", ledger_call(4, tool, approved)["error"]
+        assert Transfer.exists?(pair.id)
+        assert Entry.exists?(fee.id)
+
+        preview = ledger_call(5, tool, args.merge(confirmed: false))
+        assert_includes preview.fetch("review"), "19.0 USD"
+        approved[:operation_token] = preview.fetch("operation_token")
+        assert ledger_call(6, tool, approved)["success"]
+        assert_not Transfer.exists?(pair.id)
+        assert_not Entry.exists?(fee.id)
+        assert_no_difference [ "Sync.count", "RejectedTransfer.count" ] do
+          receipt = ledger_call(7, tool, approved)
+          assert receipt["duplicate"]
+          assert_nil receipt["transfer"]
+        end
+      end
+    end
+  end
+
   test "deletion requires a current preview and can be retried after deletion" do
     entry = create_transaction(account: accounts(:depository), amount: 100)
     args = { id: entry.entryable_id, confirmed: false }

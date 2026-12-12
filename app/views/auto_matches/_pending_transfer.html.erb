@@ -43,7 +43,7 @@
     <% end %>
   </td>
   <td class="py-3 px-2 text-sm text-right">
-    <% if transfer.needs_review? %>
+    <% if transfer.needs_review? || transfer.notes.present? || transfer.fee_transactions.any? %>
       <%= render DS::Link.new(text: t("transfers.show.review_required"), href: transfer_path(transfer), frame: "drawer") %>
     <% elsif writable %>
       <div class="flex items-center justify-end gap-2">

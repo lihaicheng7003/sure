@@ -18,6 +18,7 @@
 
 class Assistant::Function::DeleteTransaction < Assistant::Function
   include Assistant::Function::SplitSupport
+  include Assistant::Function::RemovalReview
 
   class << self
     # The tool's stable name; this is the MCP function identifier callers use.
@@ -68,22 +69,34 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
     )
   end
 
-  private
-    def review_entry(params)
-      find_transaction(params["id"], params["account_id"])&.entry || unavailable
-    end
+  def call(params = {})
+    with_removal_review(params) do |operation, refresh|
+      entry = find_transaction(params["id"], params["account_id"])&.entry
+      next unavailable unless entry
+      next error("split_child", "Split child transactions cannot be deleted individually. Delete the split parent instead.") if entry.split_child?
 
-    def apply_review(params, operation, transaction, entry)
-      return error("split_child", "Split child transactions cannot be deleted individually. Delete the split parent instead.") if entry.split_child?
+      Entry::Removal.for_entry(entry, user:, refresh:) do |plan|
+        target = plan.roots.sole
+        next unavailable unless target.entryable_id == entry.entryable_id && target.account_id == entry.account_id
 
-      reviewed_change(params, operation, transaction, entry) do
-        snapshot = serialize(transaction, entry)
-        entry.destroy!
+        confirmation = ledger_confirmation(params, operation, target, plan.review.digest(name)) do
+          details = target_details(target.transaction)
+          details[:unlink] = I18n.t("ledger_removal.delete_leg") if plan.pairs.any?
+          children = split_children(target)
+          details[:removed_parts] = split_review_lines(children.map { |child| serialize_split_child(child) }) if children.any?
+          details.merge(plan.review.details)
+        end
+        next confirmation if confirmation
+
+        snapshot = serialize(target.transaction, target)
+        plan.destroy_entries!
         { success: true, deleted: true, transaction: snapshot,
           message: "Deleted #{snapshot[:name]} (#{snapshot[:amount_formatted]} on #{snapshot[:date]})." }
       end
     end
+  end
 
+  private
     # Resolve a Transaction by id, scoped to accounts the user can WRITE to
     # (owner or full_control share) — the same write gate CreateTransaction
     # uses. `merge(Account.writable_by(user))` is the native set_transaction

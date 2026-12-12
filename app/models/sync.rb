@@ -376,16 +376,18 @@ class Sync < ApplicationRecord
   # holds. SKIP LOCKED treats a locked row as no longer taking requests
   # instead of waiting on it: a sync being started has read its window, and a
   # sync being finalized has done its work and may already have read its flag.
-  def take_request(new_window_start_date, new_window_end_date)
+  def take_request(new_window_start_date, new_window_end_date, fresh_balance: false)
     taken = Sync.transaction do
-      current = Sync.where(id: id, status: %w[pending syncing]).lock("FOR UPDATE SKIP LOCKED").first
+      current = Sync.where(id: id, status: %w[pending syncing], cancel_requested_at: nil).lock("FOR UPDATE SKIP LOCKED").first
       next false unless current
 
       if current.pending?
         current.expand_window_if_needed(new_window_start_date, new_window_end_date)
         true
       else
-        current.window_covers?(new_window_start_date, new_window_end_date) || current.update_columns(full_resync_requested: true)
+        # A deletion can invalidate balances already calculated by this job.
+        (!fresh_balance && current.window_covers?(new_window_start_date, new_window_end_date)) ||
+          current.update_columns(full_resync_requested: true)
       end
     end
     reload if taken

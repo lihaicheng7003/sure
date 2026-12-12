@@ -33,10 +33,17 @@ module EntryableResource
   def destroy
     return unless require_account_permission!(@entry.account)
 
-    @entry.destroy_unless_split_part_transferred!
-    @entry.sync_account_later
-
+    refresh = @entry.destroy_by_user!(Current.user) do |plan|
+      plan.verify_form!(params[:removal_token], :delete, @entry)
+    end
+    flash[:alert] = t("ledger_removal.balance_pending") if refresh.failed?
     redirect_back_or_to account_path(@entry.account), notice: t("account.entries.destroy.success")
+  rescue Entry::Removal::Forbidden
+    redirect_back_or_to transactions_path, alert: t("accounts.not_authorized")
+  rescue Entry::Removal::Stale
+    redirect_back_or_to transactions_path, alert: t("ledger_removal.stale")
+  rescue Entry::Removal::Conflict, ActiveRecord::LockWaitTimeout, ActiveRecord::Deadlocked
+    redirect_back_or_to transactions_path, alert: t("ledger_removal.conflict")
   rescue Entry::SplitPartTransferredError
     redirect_back_or_to account_path(@entry.account), alert: t("account.entries.destroy.part_transferred")
   end

@@ -64,7 +64,7 @@ class Assistant::LedgerOperation < ApplicationRecord
 
   def writable_by?(actor)
     accounts = actor.family.accounts.writable_by(actor)
-    accounts = accounts.visible unless tool == "delete_transaction"
+    accounts = accounts.visible if tool.in?(%w[split_transaction unsplit_transaction])
     accounts.exists?(id: account_id)
   end
 

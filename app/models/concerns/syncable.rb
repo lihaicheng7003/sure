@@ -54,7 +54,7 @@ module Syncable
   # stuck on stale syncs after server/Sidekiq restarts: syncs younger than 5 minutes, plus
   # pending syncs whose job is still retrying while another sync holds the lock. Any other
   # older sync is assumed lost, and a new sync is created.
-  def sync_later(parent_sync: nil, window_start_date: nil, window_end_date: nil)
+  def sync_later(parent_sync: nil, window_start_date: nil, window_end_date: nil, fresh_balance: false)
     Sync.transaction do
       with_lock do
         # A sync with the same parent (or none on both sides) is preferred, and
@@ -66,7 +66,7 @@ module Syncable
         sync = joinable.where(parent_id: parent_sync&.id).ordered.first ||
           joinable.visible.ordered.first
 
-        sync = nil if sync && !sync.take_request(window_start_date, window_end_date)
+        sync = nil if sync && !sync.take_request(window_start_date, window_end_date, fresh_balance:)
 
         if sync
           Rails.logger.info("There is an existing recent sync, expanded its window if needed (#{sync.id})")

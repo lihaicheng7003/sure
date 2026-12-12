@@ -150,7 +150,7 @@ At the time of writing, `tools/list` includes:
 | `get_tags` | Tags with pagination |
 | `get_categories` | Categories with hierarchy and pagination |
 | `create_goal` | Create a savings goal linked to depository accounts |
-| `set_opening_balance` | Set a manual account's opening balance and the date it applies from, reporting whether the current balance changes. Supports `dry_run` |
+| `set_opening_balance` | Set a manual account's opening balance and the date it applies from, reporting whether the current balance changes. Supports `dry_run`. Removing fees or notes requires a [review token](#review-a-split-or-deletion). |
 | `unmatch_transfer` | Unlink a confirmed or pending transfer (by either transaction's id) so a wrong match can be redone; rejects the pairing for auto-match by default. Supports `dry_run` |
 | `update_transfer` | Switch a confirmed transfer into an investment or crypto account between an investment contribution (counted as spending) and a plain transfer, e.g. when a brokerage or crypto account only converts currency. Supports `dry_run` |
 | `create_tag` / `update_tag` | Manage tags |
@@ -161,7 +161,7 @@ At the time of writing, `tools/list` includes:
 | `split_transaction` / `unsplit_transaction` | Use a [review token](#review-a-split-or-deletion) to create, replace or remove parts. Each part can have its own amount, category, merchant, tags and reporting preference. |
 | `get_transfer_match_candidates` | A transaction's current transfer (including a pending auto-match) or the transactions it could be matched with, as in the "Match transfer" dialog |
 | `match_transfer` | Match a transaction as a transfer with an existing counterpart, or create the counterpart in a target account (e.g. a manual loan). Supports `dry_run` |
-| `review_transfer` | Confirm or reject a pending auto-matched transfer |
+| `review_transfer` | Confirm or reject a pending or corrected transfer. Rejecting one with fees or notes requires a [review token](#review-a-split-or-deletion). |
 | `update_budget` | Update budget allocations for a month |
 | `get_rules` / `get_rule_options` | Transaction rules in readable form (ids resolved to names, latest run; paginated, with a text search), and the condition and action types a rule can use |
 | `preview_rule` | Match count and a sample of matching transactions for a saved rule or an unsaved definition, without changing anything |
@@ -331,6 +331,18 @@ Response:
 Clients that previously sent only `confirmed: true` must now request a preview
 for `split_transaction`, `unsplit_transaction` and `delete_transaction`. Refresh
 `tools/list` after upgrading. The built-in chat handles confirmation itself.
+
+Deleting a transfer leg also removes its pairing, notes and associated fees.
+The other leg stays in its account. Check every fee and its split items in the
+preview. After upgrading, request a fresh preview for pending deletions.
+
+Use the same preview flow for `unmatch_transfer` and `review_transfer` with
+`action: "reject"` when the pair has fees or notes. Both accounts and all fees
+must be writable. Send `confirmed: false` to review even a simple unlink.
+Omitting confirmation arguments still works for pairs without fees or notes.
+A `dry_run: true` request is read-only and issues no approval token.
+Keep the original rejection option and transaction or transfer ID on retries.
+The receipt identifies the original outflow transaction even after a rematch.
 
 For example, to replace a split on a 100-unit transaction, send these
 `tools/call` parameters with the transaction ID from `get_transactions`.

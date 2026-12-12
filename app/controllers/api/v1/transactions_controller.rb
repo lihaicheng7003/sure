@@ -212,13 +212,13 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       return
     end
 
-    @entry.destroy_unless_split_part_transferred!
-    @entry.sync_account_later
-
-    render json: {
-      message: "Transaction deleted successfully"
-    }, status: :ok
-
+    refresh = @entry.destroy_by_user!(current_resource_owner)
+    message = refresh.failed? ? "Transaction deleted. Balances will update on the next sync." : "Transaction deleted successfully"
+    render json: { message: message }, status: :ok
+  rescue Entry::Removal::Forbidden
+    render json: { error: "forbidden", message: "You do not have permission to delete this transaction" }, status: :forbidden
+  rescue Entry::Removal::Conflict, ActiveRecord::LockWaitTimeout, ActiveRecord::Deadlocked
+    render json: { error: "validation_failed", message: "Review the related transfers before retrying this deletion." }, status: :unprocessable_entity
   rescue Entry::SplitPartTransferredError
     render json: { error: "validation_failed", message: "A part of this split is linked as a transfer. Remove that transfer before you delete the transaction." }, status: :unprocessable_entity
   rescue => e

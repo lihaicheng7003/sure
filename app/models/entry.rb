@@ -510,10 +510,10 @@ class Entry < ApplicationRecord
   # calculation from a balance that still includes this entry.
   #
   # @return [void]
-  def sync_account_later
+  def sync_account_later(**options)
     sync_start_date = [ @earliest_saved_date, date_previously_was, date ].compact.min unless destroyed?
     @earliest_saved_date = nil
-    account.sync_later(window_start_date: sync_start_date)
+    account.sync_later(**options, window_start_date: sync_start_date)
 
     # No scheduled? gate here: schedule_for judges "future" in the family's
     # time zone, and the app-zone check would skip entries that are still
@@ -566,10 +566,21 @@ class Entry < ApplicationRecord
   def update_transaction_details(attributes)
     with_transaction_returning_status do
       assign_attributes(attributes)
-      if (will_save_change_to_amount? || will_save_change_to_currency?) && locked_transfer_matches.any?
-        errors.add(:base, :matched_transfer_amount)
-        restore_attributes(%w[amount currency])
-        next false
+      money_changed = will_save_change_to_amount? || will_save_change_to_currency?
+      if money_changed || will_save_change_to_date?
+        matches = locked_transfer_matches(entryable_id, lock_all_legs: true)
+        if money_changed && matches.any?
+          errors.add(:base, :matched_transfer_amount)
+          restore_attributes(%w[amount currency])
+          next false
+        end
+        # Splitting also locks the transaction first. Keep the submitted
+        # attributes on this instance while checking the current split.
+        if self.class.uncached { split_parent? }
+          errors.add(:base, :split_financial_fields)
+          restore_attributes(%w[amount currency date])
+          next false
+        end
       end
       save
     end
@@ -775,20 +786,19 @@ class Entry < ApplicationRecord
     end
   end
 
-  # User deletions must recheck the parts under lock even if the transaction
-  # was unsplit when the request arrived.
-  # Syncs and imports that remove entries call destroy! directly.
-  def destroy_unless_split_part_transferred!
-    return destroy! unless transaction?
-
-    with_locked_split(deleting: true) { destroy! }
+  # User actions need authority over the entire cascade. Sync and import
+  # cleanup do not impersonate a user and continue to call destroy! directly.
+  def destroy_by_user!(user)
+    Removal.for_entry(self, user:) do |plan|
+      yield plan if block_given?
+      plan.destroy_entries!
+      plan.refresh
+    end
   end
 
-  # Hold the same locks while an assistant compares the reviewed parts and
-  # applies the change. A deletion can also cascade to the parent's transfer.
-  def with_locked_split(deleting: false)
+  # Hold the same locks while the assistant compares and changes the parts.
+  def with_locked_split
     self.class.transaction do
-      locked_transfer_matches if deleting
       with_split_lock do |txn|
         refuse_while_split_part_transferred! if split_parent?
         yield txn
@@ -833,11 +843,7 @@ class Entry < ApplicationRecord
   # Only a plain pending suggestion can be discarded with a part. Imported
   # pending pairs can already carry their own notes or fee transactions.
   def split_part_transferred?
-    pairs = Transfer.involving(split_part_transaction_ids)
-    pairs.where(status: %i[confirmed needs_review])
-      .or(pairs.where.not(notes: [ nil, "" ]))
-      .or(pairs.where(id: Transaction.where.not(transfer_id: nil).select(:transfer_id)))
-      .exists?
+    Transfer.involving(split_part_transaction_ids).protected_matches.exists?
   end
 
   # Removes split children and restores parent entry.

@@ -172,6 +172,27 @@ class AutoMatchesControllerTest < ActionDispatch::IntegrationTest
     assert_includes flash[:alert], "1"
   end
 
+  test "neither bulk rejection nor disabling suggestions discards fees or notes" do
+    @family.update!(auto_match_transfers_disabled: false)
+    pairs = [ 101, 102, 103 ].map do |amount|
+      debit = create_transaction(amount:)
+      credit = create_transaction(account: accounts(:credit_card), amount: -amount)
+      Transfer.create!(inflow_transaction: credit.transaction, outflow_transaction: debit.transaction, amount:, status: "pending")
+    end
+    pairs.first.update!(notes: "Manual note")
+    fee = create_transaction(amount: 3)
+    pairs.second.fee_transactions << fee.transaction
+
+    assert_no_difference "RejectedTransfer.count" do
+      patch bulk_update_auto_matches_url, params: { status: "rejected", transfer_ids: pairs.take(2).map(&:id) }
+      assert flash[:alert].present?
+      patch update_settings_auto_matches_url, params: { auto_match_transfers_disabled: "true" }
+    end
+    assert_equal "Manual note", pairs.first.reload.notes
+    assert_equal fee.entryable_id, pairs.second.reload.fee_transactions.sole.id
+    assert_not Transfer.exists?(pairs.last.id)
+  end
+
   test "bulk update rejects the selected matches" do
     outflow_entry = create_transaction(date: Date.current, account: accounts(:depository), amount: 500)
     inflow_entry = create_transaction(date: Date.current, account: accounts(:credit_card), amount: -500)

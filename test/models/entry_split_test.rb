@@ -403,7 +403,7 @@ class EntrySplitTest < ActiveSupport::TestCase
     assert_equal [ fee.entryable_id ], pair.fee_transactions.ids
     assert_raises(Entry::SplitPartTransferredError) { parent.reload.unsplit_once! }
     assert_raises(Entry::SplitPartTransferredError) { parent.reload.resplit!([ { name: "A", amount: 100 } ]) }
-    assert_raises(Entry::SplitPartTransferredError) { parent.reload.destroy_unless_split_part_transferred! }
+    assert_raises(Entry::SplitPartTransferredError) { parent.reload.destroy_by_user!(users(:family_admin)) }
     assert_equal 2, parent.reload.child_entries.count
     assert_equal Date.current - 45, credit.reload.date
     assert Entry.exists?(fee.id)
@@ -453,7 +453,7 @@ class EntrySplitTest < ActiveSupport::TestCase
 
     pair.update!(notes: nil)
     fee = create_transaction(amount: 3, entryable: Transaction.new(transfer_id: pair.id))
-    assert_raises(Entry::SplitPartTransferredError) { @entry.destroy_unless_split_part_transferred! }
+    assert_raises(Entry::SplitPartTransferredError) { @entry.destroy_by_user!(users(:family_admin)) }
     assert Entry.exists?(fee.id)
     assert pair.reload.pending?
   end
@@ -470,7 +470,7 @@ class EntrySplitTest < ActiveSupport::TestCase
     part = @entry.split!([ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]).first
     transfer = link_split_part_to_loan(part)
 
-    assert_raises(Entry::SplitPartTransferredError) { @entry.destroy_unless_split_part_transferred! }
+    assert_raises(Entry::SplitPartTransferredError) { @entry.destroy_by_user!(users(:family_admin)) }
     assert Entry.exists?(@entry.id)
     assert Transfer.exists?(transfer.id)
   end
@@ -479,7 +479,7 @@ class EntrySplitTest < ActiveSupport::TestCase
     part = @entry.split!([ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]).first
     link_split_part_to_loan(part, status: "pending")
 
-    @entry.destroy_unless_split_part_transferred!
+    @entry.destroy_by_user!(users(:family_admin))
 
     assert_not Entry.exists?(@entry.id)
     assert_not Entry.exists?(part.id)

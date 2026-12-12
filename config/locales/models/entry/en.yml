@@ -9,6 +9,7 @@ en:
               outside_transfer_window: must be within %{count} days of the other side of the transfer
             base:
               resolve_transfer: "Resolve the transfer match before splitting this transaction."
+              split_financial_fields: Use the split editor to change a split transaction’s amount, currency or date.
               matched_transfer_amount: Edit the amount, direction and currency together with the other side of the transfer.
               invalid_sell_quantity: cannot sell %{sell_qty} shares of %{ticker} because
                 you only own %{current_qty} shares

@@ -2064,6 +2064,45 @@ class Api::V1::TransactionsControllerTest < ActionDispatch::IntegrationTest
   assert response_data.key?("message")
 end
 
+  test "destroy checks the fee account even when the corrected debit is writable" do
+    key, debit = shared_member_key_and_entry("full_control")
+    credit = create_transaction(account: accounts(:credit_card), amount: -42)
+    fee = create_transaction(account: credit.account, amount: 3, name: "Private fee")
+    pair = Transfer.create!(inflow_transaction: credit.transaction, outflow_transaction: debit.transaction, status: "confirmed", amount: 42)
+    pair.fee_transactions << fee.transaction
+    credit.date = Date.current - 45
+    credit.save_provider_transaction!
+
+    delete api_v1_transaction_url(debit.transaction), headers: api_headers(key)
+    assert_response :forbidden
+    assert_equal "forbidden", response.parsed_body["error"]
+    assert_not_includes response.body, fee.name
+    assert pair.reload.needs_review?
+    assert Entry.exists?(debit.id)
+    assert Entry.exists?(fee.id)
+
+    delete api_v1_transaction_url(debit.transaction), headers: api_headers(@api_key)
+    assert_response :ok
+    assert_not Entry.exists?(debit.id)
+    assert_not Entry.exists?(fee.id)
+    assert Entry.exists?(credit.id)
+  end
+
+  test "destroy rejects a transfer with a linked fee part" do
+    pair = transfers(:one)
+    fee = create_transaction(amount: 3)
+    pair.fee_transactions << fee.transaction
+    part = fee.split!([ { name: "One", amount: 1 }, { name: "Two", amount: 2 } ]).first
+    nested = link_split_part_to_loan(part)
+
+    delete api_v1_transaction_url(pair.outflow_transaction), headers: api_headers(@api_key)
+    assert_response :unprocessable_entity
+    assert_equal "validation_failed", response.parsed_body["error"]
+    assert Transfer.exists?(pair.id)
+    assert Transfer.exists?(nested.id)
+    assert Entry.exists?(fee.id)
+  end
+
   test "should reject destroying a split whose part is linked as a transfer" do
     parent = create_transaction(account: accounts(:depository), amount: 100, name: "Mortgage")
     part = parent.split!([ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]).first

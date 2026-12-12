@@ -155,10 +155,7 @@ class Assistant::Function::DeleteTransactionTest < ActiveSupport::TestCase
   end
 
   test "reports deleted with a warning when the post-delete sync fails to enqueue" do
-    # The transaction is already destroyed by the time sync_account_later runs,
-    # so an enqueue failure must not be reported as a failed deletion.
-    Entry.any_instance.stubs(:destroy!)
-    Entry.any_instance.stubs(:sync_account_later).raises(StandardError, "job backend unavailable")
+    Account.any_instance.stubs(:sync_later).raises(StandardError, "job backend unavailable")
 
     result = reviewed_call("confirmed" => true, "id" => @transaction.id)
 

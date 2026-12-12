@@ -79,6 +79,7 @@
             variant: :icon, size: :sm, icon: "x",
             href: transfer_path(transaction.transfer, transfer: { status: "rejected" }),
             method: :patch,
+            **removal_options(transaction.transfer, :reject),
             title: t("transactions.transfer_match.reject_match"),
             aria: { label: t("transactions.transfer_match.reject_match") }
           ) %>

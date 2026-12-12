@@ -1,5 +1,5 @@
 module Assistant::TransactionConfirmation
-  TOOLS = %w[create_transaction update_transaction delete_transaction split_transaction unsplit_transaction].freeze
+  TOOLS = %w[create_transaction update_transaction delete_transaction split_transaction unsplit_transaction unmatch_transfer review_transfer].freeze
   AFFIRMATIVE = /\A(?:确认(?:以上|上述)?(?:创建|记录|交易|调整|执行|修改|更新|删除)?|同意|执行|可以|好的?|是的?|yes|confirm|proceed|do it)[。！!.\s]*\z/i
 
   def self.proposals(tool_calls)

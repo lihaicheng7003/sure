@@ -494,6 +494,7 @@ RSpec.describe 'API V1 Transactions', type: :request do
 
     delete 'Delete a transaction' do
       tags 'Transactions'
+      description 'Deleting a transfer leg also unlinks the pair and removes its fees. The other leg remains. Every removed entry must be writable.'
       security [ { apiKeyAuth: [] } ]
       produces 'application/json'
 
@@ -505,7 +506,7 @@ RSpec.describe 'API V1 Transactions', type: :request do
         run_test!
       end
 
-      response '403', 'account is shared with you without full control' do
+      response '403', 'the transaction or an associated fee is not writable' do
         schema '$ref' => '#/components/schemas/ErrorResponse'
 
         let(:id) { read_only_transaction.id }
@@ -521,7 +522,7 @@ RSpec.describe 'API V1 Transactions', type: :request do
         run_test!
       end
 
-      response '422', 'the transaction is split and a part is linked as a transfer; remove that transfer first' do
+      response '422', 'a split child, linked part, protected fee or concurrent transfer change prevents deletion' do
         schema '$ref' => '#/components/schemas/ErrorResponse'
 
         before do

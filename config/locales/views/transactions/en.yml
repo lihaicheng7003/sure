@@ -1,5 +1,12 @@
 ---
 en:
+  ledger_removal:
+    stale: The transfer or its fees have changed. Refresh the page and review the deletion again.
+    conflict: Review any linked transfers or split items before trying again.
+    failed: The batch could not be completed. No transactions were deleted by this request.
+    balance_pending: Changes saved. Some balances will update on the next sync.
+    delete_leg: This deletes this transaction, the transfer link and its notes. The other transaction stays in its account.
+    fees: "This also removes %{fees} and any split items."
   transactions:
     calendar:
       title: Calendar
@@ -24,9 +31,12 @@ en:
       next_page: Next page
     bulk_deletions:
       create:
+        deleted:
+          one: "1 transaction deleted"
+          other: "%{count} transactions deleted"
         part_transferred:
-          one: "1 split transaction was not deleted: a part of it is linked as a transfer. Remove that transfer first."
-          other: "%{count} split transactions were not deleted: a part of each is linked as a transfer. Remove those transfers first."
+          one: "Kept 1 transaction. Review its transfer, fees or split items individually."
+          other: "Kept %{count} transactions. Review their transfers, fees or split items individually."
     bulk_updates:
       new:
         cancel: Cancel

@@ -1,12 +1,6 @@
-# Shared by split, replacement, undo and deletion. Only the built-in assistant
-# has a source message. External callers need the token from a prior review.
+# Split, replacement and undo share the same approval snapshot.
 module Assistant::Function::LedgerReview
-  include Assistant::TransactionConfirmation
-
-  OPERATION_TOKEN = {
-    type: "string",
-    description: "External clients only. Reuse the operation_token from the approved preview, including on retries."
-  }.freeze
+  include Assistant::Function::LedgerApproval
 
   def strict_mode?
     false
@@ -18,7 +12,7 @@ module Assistant::Function::LedgerReview
       entry = review_entry(params)
       next entry if entry.is_a?(Hash)
 
-      entry.with_locked_split(deleting: name == "delete_transaction") do |transaction|
+      entry.with_locked_split do |transaction|
         next unavailable unless transaction && writable_accounts.exists?(id: entry.account_id)
 
         outcome = apply_review(params, operation, transaction, entry)
@@ -39,17 +33,8 @@ module Assistant::Function::LedgerReview
   end
 
   private
-    def with_operation(params, &block)
-      if !source_message && params["confirmed"] == true && params.key?("operation_token")
-        Assistant::LedgerOperation.redeem(user: user, tool: name, params: params, &block)
-      else
-        yield nil
-      end
-    end
-
     def writable_accounts
-      accounts = family.accounts.writable_by(user)
-      name == "delete_transaction" ? accounts : accounts.visible
+      family.accounts.writable_by(user).visible
     end
 
     def unavailable
@@ -62,7 +47,6 @@ module Assistant::Function::LedgerReview
       proposed = split_details(splits, transaction) if splits
       target = target_details(transaction)
       records = [ transaction, *children ]
-      affected = name == "delete_transaction" ? records : children
       ids = records.map(&:id)
       attachments = ActiveStorage::Attachment.where(record_type: "Transaction", record_id: ids, name: "attachments")
         .order(:id).lock.pluck(:record_id, :id, :blob_id)
@@ -74,8 +58,8 @@ module Assistant::Function::LedgerReview
         details = target.dup
         details[:removed_parts] = split_review_lines(previous) if previous.any?
         details[:new_parts] = split_review_lines(proposed) if proposed
-        notes_count = affected.count { |record| record.entry.notes.present? }
-        removed_ids = affected.map(&:id).to_set
+        notes_count = children.count { |record| record.entry.notes.present? }
+        removed_ids = children.map(&:id).to_set
         attachment_count = attachments.count { |record_id, _, _| removed_ids.include?(record_id) }
         details[:removed_notes] = notes_count if notes_count.positive?
         details[:removed_attachments] = attachment_count if attachment_count.positive?
@@ -95,30 +79,6 @@ module Assistant::Function::LedgerReview
       [ transaction.id, entry.id, entry.updated_at.iso8601(6), transaction.updated_at.iso8601(6),
         entry.excluded?, entry.notes, transaction.kind, transaction.category_id, transaction.merchant_id,
         transaction.tags.map(&:id).sort ]
-    end
-
-    def ledger_confirmation(params, operation, entry, digest, &details)
-      if source_message
-        confirmation = transaction_confirmation(params, digest, &details)
-        if confirmation && context[:approved_calls].present?
-          proposal = confirmation.fetch(:transaction_proposal)
-          warning = I18n.t("chat.transaction_confirmation.changed", locale: user.locale.presence || I18n.default_locale)
-          proposal[:review] = [ warning, proposal[:review] ].join("\n\n")
-        end
-        return confirmation
-      end
-
-      if operation
-        return if operation.parent_transaction_id == entry.entryable_id && operation.account_id == entry.account_id && operation.snapshot_digest == digest
-
-        return error("stale_review", "The transaction has changed. Request a new preview and obtain approval again.")
-      end
-
-      result = error("confirmation_required", "Preview with confirmed false, then send the approved arguments with confirmed true and the operation_token.")
-      return result unless params["confirmed"] == false
-
-      token = Assistant::LedgerOperation.issue!(user: user, tool: name, params: params, entry: entry, snapshot_digest: digest)
-      result.merge(review: confirmation_review(&details), operation_token: token)
     end
 
     def sync_after_change(entry, result)

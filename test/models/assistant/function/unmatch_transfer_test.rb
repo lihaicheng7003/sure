@@ -1,7 +1,9 @@
 require "test_helper"
+require_relative "../../../support/ledger_review_test_helper"
 
 class Assistant::Function::UnmatchTransferTest < ActiveSupport::TestCase
   include EntriesTestHelper
+  include LedgerReviewTestHelper
 
   setup do
     @user = users(:family_admin)
@@ -85,7 +87,7 @@ class Assistant::Function::UnmatchTransferTest < ActiveSupport::TestCase
     fee_entry_id = fee.entry.id
     transfer.fee_transactions << fee
 
-    result = @function.call("transfer_id" => transfer.id, "reject" => false)
+    result = reviewed_call("transfer_id" => transfer.id, "reject" => false)
 
     assert result[:success]
     assert_equal [ fee.id ], result[:transfer][:deleted_fee_transactions].map { |t| t[:id] }
@@ -98,7 +100,7 @@ class Assistant::Function::UnmatchTransferTest < ActiveSupport::TestCase
     transfer.fee_transactions << create_transaction(account: accounts(:depository), name: "Transfer fee", amount: 2).entryable
     Account.any_instance.stubs(:sync_later).raises(StandardError, "queue down")
 
-    result = @function.call("transfer_id" => transfer.id)
+    result = reviewed_call("transfer_id" => transfer.id)
 
     assert result[:success]
     assert_match "could not be enqueued", result[:warning]

@@ -10,6 +10,12 @@ class Transfer < ApplicationRecord
 
   scope :involving, ->(ids) { where(inflow_transaction_id: ids).or(where(outflow_transaction_id: ids)) }
   scope :awaiting_review, -> { where(status: %w[pending needs_review]) }
+  # Even pending imports can carry user data. A zero-valued fee is still a row.
+  scope :protected_matches, -> {
+    where.not(status: "pending")
+      .or(where.not(notes: [ nil, "" ]))
+      .or(where(id: Transaction.where.not(transfer_id: nil).select(:transfer_id)))
+  }
 
   validate :legs_available
 
@@ -66,6 +72,14 @@ class Transfer < ApplicationRecord
         "funds_movement"
       end
     end
+  end
+
+  def leg_ids
+    [ outflow_transaction_id, inflow_transaction_id ]
+  end
+
+  def plain_suggestion?
+    pending? && !Transfer.protected_matches.exists?(id: id)
   end
 
   def has_source_fee?
@@ -418,7 +432,12 @@ class Transfer < ApplicationRecord
         entry = transaction&.entry
         next unless entry && Entry.exists?(entry.id) && principal_only_loan?(entry.account)
 
-        entry.sync_account_later
+        begin
+          entry.sync_account_later(fresh_balance: true)
+        rescue StandardError => e
+          # The unlink committed. Do not abort the other after-commit refreshes.
+          Rails.logger.error("Failed to queue loan refresh for account #{entry.account_id} (#{e.class})")
+        end
       end
     end
 

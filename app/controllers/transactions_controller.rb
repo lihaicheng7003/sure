@@ -38,11 +38,13 @@ class TransactionsController < ApplicationController
                          #   outflow's category, which the inflow row shows
                          {
                            transfer_as_outflow: {
+                             fee_transactions: :entry,
                              inflow_transaction: { entry: :account }
                            }
                          },
                          {
                            transfer_as_inflow: {
+                             fee_transactions: :entry,
                              inflow_transaction: { entry: :account },
                              outflow_transaction: [ :category, { entry: :account } ]
                            }

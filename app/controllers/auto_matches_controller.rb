@@ -1,8 +1,7 @@
 class AutoMatchesController < ApplicationController
   layout "settings"
 
-  # The toggle is family-wide and turning it off destroys every pending
-  # suggestion, including ones between other members' private accounts.
+  # The family-wide toggle also affects suggestions on private accounts.
   before_action :require_admin!, only: :update_settings
 
   def index
@@ -10,7 +9,7 @@ class AutoMatchesController < ApplicationController
     scope = Transfer.awaiting_review
       .where(inflow_transaction_id: accessible_transaction_ids)
       .where(outflow_transaction_id: accessible_transaction_ids)
-      .includes(inflow_transaction: [ { entry: :account }, :merchant ], outflow_transaction: [ { entry: :account }, :merchant ])
+      .includes(:fee_transactions, inflow_transaction: [ { entry: :account }, :merchant ], outflow_transaction: [ { entry: :account }, :merchant ])
       .order(created_at: :desc)
     @pagy, @pending_transfers = pagy(scope, limit: safe_per_page)
     # Confirm/reject write to both legs (TransfersController#update), so a
@@ -53,8 +52,6 @@ class AutoMatchesController < ApplicationController
       return
     end
 
-    writable_account_ids = Account.writable_by(Current.user).where(family: Current.family).ids.to_set
-
     transfers = Transfer.pending
       .where(id: transfer_ids)
       .where(inflow_transaction_id: accessible_transaction_ids)
@@ -64,14 +61,19 @@ class AutoMatchesController < ApplicationController
     updated_count = 0
     invalid_count = 0
     transfers.each do |transfer|
-      next unless writable_account_ids.include?(transfer.from_account&.id) &&
-                  writable_account_ids.include?(transfer.to_account&.id)
-
       begin
         # Reloads under a row lock, so a match a concurrent request already
         # confirmed or rejected is skipped instead of being resolved twice.
         transfer.with_lock do
           next unless transfer.pending?
+
+          Transfer.lock_legs(transfer.leg_ids)
+          account_ids = [ transfer.from_account.id, transfer.to_account.id ]
+          next unless Entry::Removal.writable_accounts(Current.user, account_ids).size == 2
+          if status == "rejected" && !transfer.plain_suggestion?
+            invalid_count += 1
+            next
+          end
 
           status == "confirmed" ? transfer.confirm! : transfer.reject!
           updated_count += 1
@@ -122,7 +124,13 @@ class AutoMatchesController < ApplicationController
         .where(outflow_transaction_id: family_transaction_ids)
         .joins(:inflow_transaction, :outflow_transaction)
         .where(inflow_transaction: { kind: "standard" }, outflow_transaction: { kind: "standard" })
-        .find_each(&:destroy!)
+        .reorder(:id).lock("FOR UPDATE OF transfers").each do |transfer|
+          Transfer.lock_legs(transfer.leg_ids)
+          next unless transfer.plain_suggestion?
+          next unless Transaction.where(id: transfer.leg_ids, kind: "standard").count == 2
+
+          transfer.destroy!
+        end
     end
 
     def bulk_update_params
