@@ -54,32 +54,59 @@ class Assistant::LedgerOperationConcurrencyTest < ActiveSupport::TestCase
     transaction&.attachments&.purge
   end
 
+  test "unsplit rechecks the share after waiting for the attachment inventory" do
+    member = @family.users.create!(first_name: "Member", email: "member-#{SecureRandom.uuid}@example.com", password: user_password_test)
+    share = @account.account_shares.create!(user: member, permission: "full_control")
+    transaction = @entry.transaction
+    transaction.attachments.attach(io: StringIO.new(file_fixture("profile_image.png").binread),
+      filename: "receipt.png", content_type: "image/png")
+    tool = Assistant::Function::UnsplitTransaction.new(member)
+    args = { "id" => transaction.id }
+    token = tool.call(args.merge("confirmed" => false)).fetch(:operation_token)
+    submit = -> { tool.call(args.merge("confirmed" => true, "operation_token" => token)) }
+
+    result = during_lock_wait(submit, before: -> { transaction.attachments.first.lock! }) do
+      share.update!(permission: "read_only")
+    end
+    assert_equal "not_found", result[:error]
+    assert_equal 2, @entry.reload.child_entries.count
+    assert_nil Assistant::LedgerOperation.find_by!(user: member).completed_at
+  ensure
+    transaction&.attachments&.purge
+  end
+
   private
-    def delete_during_edit
+    def delete_during_edit(&edit)
       args = { "id" => @entry.entryable_id, "confirmed" => false }
       preview = Assistant::Function::DeleteTransaction.new(@user).call(args)
       args.merge!("confirmed" => true, "operation_token" => preview.fetch(:operation_token))
+      submit = -> { Assistant::Function::DeleteTransaction.new(User.find(@user.id)).call(args) }
+      during_lock_wait(submit, before: edit)
+    end
+
+    def during_lock_wait(submit, before:)
       pid = Queue.new
       worker = nil
       Entry.transaction do
-        yield
+        before.call
         worker = Thread.new do
           Entry.connection_pool.with_connection do |connection|
             pid << connection.select_value("SELECT pg_backend_pid()")
-            Assistant::Function::DeleteTransaction.new(User.find(@user.id)).call(args)
+            submit.call
           end
         end
 
-        # Commit the edit only once the deletion is waiting on our connection.
+        # Commit only once PostgreSQL confirms the worker is waiting on us.
         Timeout.timeout(10) do
-          backend = Integer(pid.pop)
+          blocked = Entry.sanitize_sql_array([ "SELECT pg_backend_pid() = ANY(pg_blocking_pids(?))", Integer(pid.pop) ])
           Entry.uncached do
-            until Entry.connection.select_value("SELECT pg_backend_pid() = ANY(pg_blocking_pids(#{backend}))")
-              flunk "deletion did not wait for the edit" unless worker.alive?
+            until Entry.connection.select_value(blocked)
+              flunk "operation did not wait for the edit" unless worker.alive?
               sleep 0.01
             end
           end
         end
+        yield if block_given?
       end
       worker.value
     ensure

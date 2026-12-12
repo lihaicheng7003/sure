@@ -50,6 +50,10 @@ module Assistant::Function::LedgerReview
       ids = records.map(&:id)
       attachments = ActiveStorage::Attachment.where(record_type: "Transaction", record_id: ids, name: "attachments")
         .order(:id).lock.pluck(:record_id, :id, :blob_id)
+      # An attachment lock can outlast a share. Serialize the final permission
+      # check with revocation and hold it through the change and its receipt.
+      return unavailable unless Entry::Removal.writable_accounts(user, [ entry.account_id ], visible_only: true).include?(entry.account_id)
+
       transfers = Transfer.involving(ids).order(:id).pluck(:id, :status, :updated_at)
       digest = transaction_digest([ "ledger-v2", name, target, records.map { |record| record_version(record) },
         attachments, transfers, previous, splits, proposed ])

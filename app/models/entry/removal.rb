@@ -66,10 +66,11 @@ class Entry::Removal
 
     # A DISTINCT outer join cannot be locked. Stabilize the two inputs
     # separately and then ask the normal, family-scoped policy.
-    def writable_accounts(user, ids)
+    def writable_accounts(user, ids, visible_only: false)
       accounts = user.family.accounts.where(id: ids.uniq)
       accounts.order(:id).lock("FOR SHARE").pluck(:id)
       AccountShare.where(account_id: ids, user_id: user.id).order(:id).lock("FOR SHARE").pluck(:id)
+      accounts = accounts.visible if visible_only
       accounts.writable_by(user).ids.to_set
     end
 
