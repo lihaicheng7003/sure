@@ -71,7 +71,9 @@ class TransactionAttachmentsController < ApplicationController
       return
     end
 
-    @attachment.purge
+    # Match uploads and ledger reviews by locking the transaction first.
+    # Detach now and defer storage I/O until the change commits.
+    @transaction.with_lock { @attachment.purge_later }
     message = t("transactions.attachments.attachment_deleted")
     respond_to do |format|
       format.html { redirect_back_or_to transaction_path(@transaction), notice: message }

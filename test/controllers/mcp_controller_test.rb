@@ -932,31 +932,82 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     ] }
 
     with_mcp_env do
-      split = lambda do |rpc_id, confirmed|
-        post "/mcp", params: jsonrpc_request("tools/call", {
-          name: "split_transaction", arguments: args.merge(confirmed:)
-        }, id: rpc_id).to_json, headers: mcp_headers(@token)
-        assert_response :ok
-        JSON.parse(response.parsed_body.dig("result", "content", 0, "text"))
-      end
-
-      assert_equal "confirmation_required", split.call(1, false)["error"]
+      preview = ledger_call(1, "split_transaction", args.merge(confirmed: false))
+      assert_equal "confirmation_required", preview["error"]
+      assert_includes preview["review"], "Groceries"
       assert_equal %w[A B], entry.child_entries.order(:name).pluck(:name)
-      first = split.call(2, true)
+      approved = args.merge(confirmed: true, operation_token: preview.fetch("operation_token"))
+      first = ledger_call(2, "split_transaction", approved)
       assert first["success"], first.inspect
       part = entry.child_entries.find_by!(name: "Groceries")
       part.update!(notes: "Keep this receipt")
-      retry_result = split.call(3, true)
-      assert_equal first.dig("transaction", "children"), retry_result.dig("transaction", "children")
+      retry_result = ledger_call(3, "split_transaction", approved)
+      assert_equal first.dig("transaction", "id"), retry_result.dig("transaction", "id")
       assert retry_result["success"]
       assert retry_result["duplicate"]
       assert_equal "Keep this receipt", part.reload.notes
 
       args[:splits].last[:excluded] = false
-      changed = split.call(4, true)
+      assert_equal "idempotency_conflict", ledger_call(4, "split_transaction", approved)["error"]
+      assert entry.child_entries.find_by!(name: "Other").excluded?
+      new_preview = ledger_call(5, "split_transaction", args.merge(confirmed: false))
+      changed = ledger_call(6, "split_transaction", approved.merge(operation_token: new_preview.fetch("operation_token")))
       assert changed["success"]
       assert_not changed["duplicate"]
       assert_not entry.child_entries.find_by!(name: "Other").excluded?
+    end
+  end
+
+  %w[split_transaction unsplit_transaction].each do |tool|
+    test "delayed #{tool} retries preserve newer parts even when the requested child disappeared" do
+      entry = create_transaction(account: accounts(:depository), amount: 100)
+      child = entry.split!([ { name: "Old A", amount: 25 }, { name: "Old B", amount: 75 } ]).first
+      args = { id: child.entryable_id }
+      if tool == "split_transaction"
+        args.merge!(replace_existing: true, splits: [ { name: "A", amount: "30" }, { name: "B", amount: "70" } ])
+      end
+      with_mcp_env do
+        assert_equal "confirmation_required", ledger_call(1, tool, args.merge(confirmed: true))["error"]
+        assert Entry.exists?(child.id)
+        token = ledger_call(2, tool, args.merge(confirmed: false)).fetch("operation_token")
+        approved = args.merge(confirmed: true, operation_token: token)
+        assert ledger_call(3, tool, approved)["success"]
+        assert_not Entry.exists?(child.id)
+        parts = [ { name: "New A", amount: 20, notes: "My note" }, { name: "New B", amount: 80 } ]
+        if tool == "split_transaction"
+          assert_equal [ 30, 70 ], entry.child_entries.order(:amount).pluck(:amount)
+          assert entry.reload.resplit!(parts)
+        else
+          assert_empty entry.reload.child_entries
+          assert entry.reload.split_once!(parts)
+        end
+
+        Entry.any_instance.expects(:sync_account_later).never
+        replay = ledger_call(3, tool, approved)
+        assert replay["duplicate"]
+        assert_equal false, replay["changed"]
+        assert_equal [ 20, 80 ], entry.reload.child_entries.order(:amount).pluck(:amount)
+        assert_equal "My note", entry.child_entries.find_by!(name: "New A").notes
+      end
+    end
+  end
+
+  test "deletion requires a current preview and can be retried after deletion" do
+    entry = create_transaction(account: accounts(:depository), amount: 100)
+    args = { id: entry.entryable_id, confirmed: false }
+    with_mcp_env do
+      assert_equal "confirmation_required", ledger_call(1, "delete_transaction", args.merge(confirmed: true))["error"]
+      token = ledger_call(2, "delete_transaction", args).fetch("operation_token")
+      entry.split_once!([ { name: "A", amount: 30 }, { name: "B", amount: 70 } ])
+      approved = args.merge(confirmed: true, operation_token: token)
+      assert_equal "stale_review", ledger_call(3, "delete_transaction", approved)["error"]
+      assert_equal 2, entry.child_entries.count
+      preview = ledger_call(4, "delete_transaction", args)
+      assert_includes preview["review"], "Parts to remove"
+      approved[:operation_token] = preview.fetch("operation_token")
+      assert ledger_call(5, "delete_transaction", approved)["deleted"]
+      assert_not Entry.exists?(entry.id)
+      assert ledger_call(6, "delete_transaction", approved)["duplicate"]
     end
   end
 
@@ -1238,6 +1289,14 @@ class McpControllerTest < ActionDispatch::IntegrationTest
         device_type: "ios"
       )
       device.issue_token!
+    end
+
+    def ledger_call(id, name, arguments)
+      post "/mcp", params: jsonrpc_request("tools/call", { name: name, arguments: arguments }, id: id).to_json,
+        headers: mcp_headers(@token)
+      assert_response :ok
+      assert_equal id, response.parsed_body["id"]
+      JSON.parse(response.parsed_body.dig("result", "content", 0, "text"))
     end
 
     def with_mcp_env(&block)

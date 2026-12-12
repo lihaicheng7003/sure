@@ -6,11 +6,11 @@
 # Entry#resplit! and Entry#unsplit_once!, which lock the parent so two callers
 # can't both insert children.
 module Assistant::Function::SplitSupport
-  include Assistant::TransactionConfirmation
+  include Assistant::Function::LedgerReview
 
   CONFIRMED = {
     type: "boolean",
-    description: "Use false to request review. Only an external client with explicit user approval may send true."
+    description: "Use false to preview. External clients must obtain approval and include the returned operation_token when sending true."
   }.freeze
 
   private
@@ -27,52 +27,22 @@ module Assistant::Function::SplitSupport
 
     # A caller holding any id from the split (a child's, say, from
     # get_transactions) operates on the whole split, as in the web editor.
-    def resolve_split_parent(transaction)
-      entry = transaction.entry
-      return [ transaction, entry ] unless entry.split_child?
+    def review_entry(params)
+      found = find_split_transaction(params["id"])
+      return unavailable unless found
 
-      parent = entry.parent_entry
-      [ parent.transaction, parent ]
-    end
+      entry = found.entry
+      entry = entry.parent_entry if entry.split_child?
+      return unavailable unless entry
+      return error("not_authorized", "You do not have permission to split this transaction.") unless writable_accounts.exists?(id: entry.account_id)
 
-    # Splitting rewrites the ledger view of the account, so it needs the same
-    # access as renaming a transaction: owner or full control.
-    def permitted_to_split?(account)
-      account.permission_for(user).in?([ :owner, :full_control ])
+      entry
     end
 
     # Not memoized: the assistant reuses a function instance across tool
     # rounds, and a category created in an earlier round must be accepted.
     def split_references
       Entry::SplitReferences.for_user(family, user)
-    end
-
-    # Bind approval to the parent and the actual parts being replaced. A
-    # concurrent edit or a repeated delivery must not remove a newer split.
-    def reviewed_split(params, transaction, entry, splits: nil)
-      transaction.with_lock do
-        entry.lock!
-        target = target_details(transaction)
-        snapshot = serialize_split(entry)
-        previous = snapshot[:children]
-        proposed = split_details(splits, transaction) if splits && source_message
-        digest = transaction_digest([ target, transaction.merchant_id, previous, splits, proposed ])
-        confirmation = transaction_confirmation(params, digest) do
-          details = target.dup
-          details[:removed_parts] = split_review_lines(previous) if previous.any?
-          details[:new_parts] = split_review_lines(proposed) if proposed
-          details
-        end
-        next confirmation if confirmation
-
-        # Retrying a replacement must not destroy the original parts and
-        # their notes or attachments. Check after approval under the same lock.
-        if splits && same_split?(previous, splits, transaction.merchant_id)
-          next { success: true, duplicate: true, changed: false, transaction: snapshot }
-        end
-
-        yield
-      end
     end
 
     def same_split?(previous, splits, parent_merchant_id)
@@ -124,30 +94,17 @@ module Assistant::Function::SplitSupport
       end.join("\n")
     end
 
-    # The split is committed by the time the sync is enqueued, so a failure to
-    # enqueue is reported as a warning rather than as a failed call.
-    def split_response(entry, message)
-      sync_warning = nil
-      begin
-        entry.sync_account_later
-      rescue StandardError => e
-        sync_warning = "The change was saved, but the account sync could not be enqueued (#{e.class}). Balances will recalculate on the next sync."
-      end
-
-      response = { success: true, transaction: serialize_split(entry.reload), message: message }
-      response[:warning] = sync_warning if sync_warning
-      response
+    def split_children(entry)
+      Transaction.joins(:entry)
+        .where(entries: { parent_entry_id: entry.id })
+        .preload(:entry, :category, :merchant, :tags)
+        .order("entries.created_at, entries.id").to_a
     end
 
     # Amounts are positive with the direction in classification, as
     # get_transactions returns them, so a response can be sent back as parts.
     def serialize_split(entry)
-      children = Transaction
-        .joins(:entry)
-        .where(entries: { parent_entry_id: entry.id })
-        .preload(:entry, :category, :merchant, :tags)
-        .order("entries.created_at, entries.id")
-
+      children = split_children(entry)
       {
         id: entry.entryable_id,
         name: entry.name,

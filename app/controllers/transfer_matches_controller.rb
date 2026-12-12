@@ -30,6 +30,10 @@ class TransferMatchesController < ApplicationController
     end
 
     redirect_back_or_to transactions_path, notice: t(".success")
+  rescue ActiveRecord::RecordInvalid => e
+    raise unless e.record == @transfer
+
+    redirect_back_or_to transactions_path, alert: e.record.errors.full_messages.to_sentence
   end
 
   # "Not a transfer" on the list's transfer hint.

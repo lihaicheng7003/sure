@@ -1,7 +1,9 @@
 require "test_helper"
+require_relative "../../../support/ledger_review_test_helper"
 
 class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
   include EntriesTestHelper
+  include LedgerReviewTestHelper
 
   setup do
     @user = users(:family_admin)
@@ -53,10 +55,22 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
     assert_equal "already_split", approved.call(args)[:error]
   end
 
+  test "changing a child note after the replacement preview invalidates chat approval" do
+    part = @entry.split!([ { name: "A", amount: 295, notes: "Before" }, { name: "B", amount: 295 } ]).first
+    args = { "id" => part.entryable_id, "replace_existing" => true,
+      "splits" => [ { "amount" => "90" }, { "amount" => "500" } ] }
+    result = approve_after_change(args) do |review|
+      assert_includes review, "Notes to remove  1"
+      part.update!(notes: "After")
+    end
+    assert_equal "confirmation_required", result[:error]
+    assert_equal "After", part.reload.notes
+  end
+
   test "splits into parts that sum to the original and excludes the parent" do
     category = categories(:food_and_drink)
 
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => @transaction.id,
       "splits" => [
         { "name" => "My rent", "amount" => "295", "category_id" => category.id },
@@ -82,7 +96,7 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
     merchant = merchants(:amazon)
     tag = tags(:one)
 
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => @transaction.id,
       "splits" => [
         { "amount" => "295", "merchant_id" => merchant.id, "tag_ids" => [ tag.id ] },
@@ -100,7 +114,7 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
   test "splits income using positive amounts like get_transactions returns" do
     income = create_transaction(account: accounts(:depository), amount: -200, name: "Refund")
 
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => income.entryable_id,
       "splits" => [ { "amount" => "150" }, { "amount" => "50" } ]
     )
@@ -117,15 +131,15 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
     a = { "amount" => "30", "name" => "A", "tag_ids" => [ tags(:one).id, tags(:two).id ] }
     b = { "amount" => "30", "name" => "B" }
     args = { "confirmed" => true, "id" => income.entryable_id, "replace_existing" => true }
-    original = @function.call(args.merge("splits" => [ a, b, a ]))
+    original = reviewed_call(args.merge("splits" => [ a, b, a ]))
     assert original[:success]
 
     reordered = a.merge("tag_ids" => a["tag_ids"].reverse, "amount" => "30.0000")
-    retry_result = @function.call(args.merge("splits" => [ b, reordered, a ]))
+    retry_result = reviewed_call(args.merge("splits" => [ b, reordered, a ]))
     assert retry_result[:duplicate]
     assert_equal original[:transaction], retry_result[:transaction]
 
-    changed = @function.call(args.merge("splits" => [ b, a, b ]))
+    changed = reviewed_call(args.merge("splits" => [ b, a, b ]))
     assert changed[:success]
     assert_not changed[:duplicate]
     assert_equal %w[A B B], income.child_entries.order(:name).pluck(:name)
@@ -154,7 +168,7 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
   test "reports a saved split with a warning when the sync cannot be enqueued" do
     Entry.any_instance.stubs(:sync_account_later).raises(StandardError, "queue down")
 
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => @transaction.id,
       "splits" => [ { "amount" => "295" }, { "amount" => "295" } ]
     )
@@ -165,7 +179,7 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
   end
 
   test "names parts after the original when no name is given" do
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => @transaction.id,
       "splits" => [ { "amount" => "290" }, { "amount" => "300" } ]
     )
@@ -175,7 +189,7 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
   end
 
   test "names parts after the original when the name is not a string" do
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => @transaction.id,
       "splits" => [ { "name" => 42, "amount" => "290" }, { "name" => [ "x" ], "amount" => "300" } ]
     )
@@ -238,7 +252,7 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
   test "replaces the parts when replace_existing is set, addressed by a child id" do
     children = @entry.split!([ { name: "A", amount: 295 }, { name: "B", amount: 295 } ])
 
-    result = @function.call(
+    result = reviewed_call(
       "confirmed" => true, "id" => children.first.entryable_id,
       "replace_existing" => true,
       "splits" => [ { "amount" => "390" }, { "amount" => "100" }, { "amount" => "100" } ]

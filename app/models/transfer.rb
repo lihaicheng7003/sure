@@ -219,6 +219,23 @@ class Transfer < ApplicationRecord
     end
   end
 
+  # Older transfer forms used a bare UUID for the outflow and a derived
+  # inflow key. A single leg or a later match of two purchases is not proof
+  # that the transfer owns a purchase's retry key.
+  def owned_creation_key
+    return creation_key if creation_key.present?
+    return if pending?
+
+    debit = outflow_transaction&.entry
+    credit = inflow_transaction&.entry
+    key = debit&.idempotency_key
+    return unless UuidFormat.valid?(key) && credit&.idempotency_key == "#{key}-inflow"
+    return unless debit.user_modified? && credit.user_modified?
+    return if [ outflow_transaction, inflow_transaction ].any? { |leg| leg.extra.is_a?(Hash) && leg.extra.key?("assistant_create_request_digest") }
+
+    key
+  end
+
   def reject!
     Transfer.transaction do
       RejectedTransfer.find_or_create_by!(inflow_transaction_id: inflow_transaction_id, outflow_transaction_id: outflow_transaction_id)
@@ -325,8 +342,11 @@ class Transfer < ApplicationRecord
 
       # The unique index covers the pair. Serialize competitors for either leg
       # before checking occupancy, including matches that swap a leg's role.
-      Transfer.lock_legs(ids) if assigning_legs
+      Transfer.lock_legs(ids)
       occupied = Transfer.uncached do
+        parents = Entry.where(entryable_type: "Transaction", entryable_id: ids).select(:id)
+        errors.add(:base, :split_parent) if Entry.where(parent_entry_id: parents).exists?
+
         Transfer.involving(ids).where.not(id: id).pluck(:inflow_transaction_id, :outflow_transaction_id).flatten
       end
       errors.add(:inflow_transaction_id, :taken) if occupied.include?(inflow_transaction_id)
@@ -361,6 +381,7 @@ class Transfer < ApplicationRecord
     # Transaction), that leg is skipped.
     def release_transactions
       deleted_leg_key = destroyed_by_association&.foreign_key&.to_s
+      form_key = owned_creation_key
 
       { "inflow_transaction_id" => inflow_transaction, "outflow_transaction_id" => outflow_transaction }.each do |key, transaction|
         next if transaction.nil? || key == deleted_leg_key
@@ -373,16 +394,12 @@ class Transfer < ApplicationRecord
             # A kind locked by update_investment_contribution! belonged to this transfer.
             transaction.unlock_attr!(:kind) if transaction.locked?(:kind)
           end
-          # The entry survives this destroy (only the Transfer join row and
-          # fee transactions go away), but a key Transfer::Creator gave it must
-          # not: a later retry of the original create request looks up that
-          # key, finds no Transfer anymore, and would otherwise hit the unique
-          # index on the stale entry and raise instead of creating a new
-          # transfer (see Transfer::Creator#find_existing_transfer). Creator
-          # only makes confirmed transfers, so a pending one's key came from
-          # the transaction itself (the standalone form) and stays, letting
-          # that form's retry still find its entry.
-          transaction.entry.update!(idempotency_key: nil) if !pending? && transaction.entry&.idempotency_key.present?
+          # A standalone form or assistant request must still find its
+          # entry after unlinking. Clear only this form's exact role key.
+          if form_key
+            expected = key == "inflow_transaction_id" ? "#{form_key}-inflow" : form_key
+            Entry.where(id: transaction.entry&.id, idempotency_key: expected).update_all(idempotency_key: nil)
+          end
         rescue ActiveRecord::RecordNotFound
         rescue NoMethodError
           next

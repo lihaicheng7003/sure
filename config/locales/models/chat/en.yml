@@ -7,6 +7,7 @@ en:
       delete_transaction: "Review the transaction to permanently delete"
       split_transaction: "Review the proposed split"
       unsplit_transaction: "Review the parts to remove and restore the original transaction"
+      changed: "The transaction changed after review. Check the updated details and confirm again."
       reply: "Reply “confirm” to approve these details."
       cleared: "(clear)"
       enabled: "Yes"
@@ -32,6 +33,8 @@ en:
         new_tags: "New tags"
         new_one_time: "One-time transaction"
         new_activity_label: "Investment activity"
+        removed_notes: "Notes to remove"
+        removed_attachments: "Attachments to remove"
         removed_parts: "Parts to remove"
         new_parts: "New parts"
     write_recovery:

@@ -107,6 +107,59 @@ class TransferTest < ActiveSupport::TestCase
     assert_equal "standard", transfer.inflow_transaction.reload.kind
   end
 
+  %w[pending corrected confirmed confirmed_corrected].each do |state|
+    test "removing a #{state} match preserves a standalone retry key" do
+      account = accounts(:depository)
+      tool = Assistant::Function::CreateTransaction.new(users(:family_admin))
+      args = { "account_id" => account.id, "name" => "Audit payment", "date" => Date.current.iso8601, "amount" => 450,
+        "nature" => "expense", "confirmed" => true, "idempotency_key" => SecureRandom.uuid }
+      assert tool.call(args)[:success]
+      debit = account.entries.find_by!(name: "Audit payment")
+      credit = create_transaction(account: accounts(:credit_card), amount: -450, source: "plaid", external_id: "audit")
+      pair = Transfer.create!(inflow_transaction: credit.transaction, outflow_transaction: debit.transaction)
+      assert pair.pending?
+      pair.confirm! if state.start_with?("confirmed")
+      if state.end_with?("corrected")
+        credit.date = Date.current - 45
+        credit.save_provider_transaction!
+        assert pair.reload.needs_review?
+      end
+      pair.reject!
+      assert tool.call(args)[:success]
+      assert_equal 1, account.entries.where(name: "Audit payment").count
+      assert_equal args["idempotency_key"], debit.reload.idempotency_key
+    end
+  end
+
+  test "matching two independent manual entries never claims their retry keys" do
+    debit = create_transaction(account: accounts(:depository), amount: 100)
+    credit = create_transaction(account: accounts(:credit_card), amount: -100)
+    debit.update!(idempotency_key: key = SecureRandom.uuid)
+    credit.update!(idempotency_key: other = SecureRandom.uuid)
+    pair = Transfer.create!(outflow_transaction: debit.transaction, inflow_transaction: credit.transaction)
+    pair.confirm!
+    assert_raises(Transfer::Creator::StaleIdempotencyKeyError) do
+      Transfer::Creator.new(family: debit.account.family, source_account_id: debit.account_id,
+        destination_account_id: credit.account_id, date: debit.date, amount: 100, idempotency_key: key).create
+    end
+    pair.destroy!
+    assert_equal key, debit.reload.idempotency_key
+    assert_equal other, credit.reload.idempotency_key
+  end
+
+  test "legacy transfer keys are recognized only as a pair" do
+    key = SecureRandom.uuid
+    creator = Transfer::Creator.new(family: families(:dylan_family), source_account_id: accounts(:depository).id,
+      destination_account_id: accounts(:credit_card).id, date: Date.current, amount: 100, idempotency_key: key)
+    pair = creator.create
+    assert_equal key, pair.reload.creation_key
+    pair.update_column(:creation_key, nil)
+    assert_equal pair, creator.create
+    pair.destroy!
+    assert_nil pair.outflow_transaction.entry.reload.idempotency_key
+    assert_nil pair.inflow_transaction.entry.reload.idempotency_key
+  end
+
   test "destroy! clears the idempotency key so a retried request can create a new transfer" do
     idempotency_key = SecureRandom.uuid
 

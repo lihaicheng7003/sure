@@ -51,6 +51,20 @@ class SplitsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a stale split form asks the user to resolve a suggested transfer" do
+    credit = create_transaction(account: accounts(:credit_card), amount: -100)
+    transfer = Transfer.create!(outflow_transaction: @entry.transaction, inflow_transaction: credit.transaction)
+
+    post transaction_split_path(@entry), params: {
+      split: { splits: [ { name: "Food", amount: "-30" }, { name: "Other", amount: "-70" } ] }
+    }
+
+    assert_redirected_to transactions_url
+    assert_includes flash[:alert], "Resolve the transfer match"
+    assert transfer.reload.pending?
+    assert_not @entry.reload.split_parent?
+  end
+
   test "create with valid params splits transaction" do
     assert_difference "Entry.count", 2 do
       post transaction_split_path(@entry), params: {

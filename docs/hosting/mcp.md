@@ -157,8 +157,8 @@ At the time of writing, `tools/list` includes:
 | `create_category` / `update_category` / `delete_category` | Manage categories: create, rename, recolor, move between parents, and delete (optionally moving transactions to a replacement) |
 | `create_transaction` | Create one confirmed income or expense transaction in a writable account; retries are idempotent |
 | `update_transaction` | Edit a transaction's metadata (name, notes, category, merchant, tags, investment activity label, one-time status) after explicit confirmation (`confirmed: true`) |
-| `delete_transaction` | Permanently delete a transaction in a writable account after showing the transaction and obtaining explicit confirmation (`confirmed: true`) |
-| `split_transaction` / `unsplit_transaction` | After explicit confirmation (`confirmed: true`), split a transaction into parts with their own amounts, categories and tags (optionally excluding some, e.g. a flatmate's share), re-split it, or undo the split. Retrying an identical replacement returns the existing parts with `duplicate: true`, preserving their IDs and notes. |
+| `delete_transaction` | Permanently delete a transaction and its split parts with a [review token](#review-a-split-or-deletion). |
+| `split_transaction` / `unsplit_transaction` | Use a [review token](#review-a-split-or-deletion) to create, replace or remove parts. Each part can have its own amount, category, merchant, tags and reporting preference. |
 | `get_transfer_match_candidates` | A transaction's current transfer (including a pending auto-match) or the transactions it could be matched with, as in the "Match transfer" dialog |
 | `match_transfer` | Match a transaction as a transfer with an existing counterpart, or create the counterpart in a target account (e.g. a manual loan). Supports `dry_run` |
 | `review_transfer` | Confirm or reject a pending auto-matched transfer |
@@ -325,6 +325,55 @@ Response:
   }
 }
 ```
+
+### Review a split or deletion
+
+Clients that previously sent only `confirmed: true` must now request a preview
+for `split_transaction`, `unsplit_transaction` and `delete_transaction`. Refresh
+`tools/list` after upgrading. The built-in chat handles confirmation itself.
+
+For example, to replace a split on a 100-unit transaction, send these
+`tools/call` parameters with the transaction ID from `get_transactions`.
+
+```json
+{
+  "name": "split_transaction",
+  "arguments": {
+    "id": "bc30cf19-05f3-456e-84e1-15f3d55de46b",
+    "replace_existing": true,
+    "splits": [
+      { "name": "Food", "amount": "30" },
+      { "name": "Household", "amount": "70" }
+    ],
+    "confirmed": false
+  }
+}
+```
+
+1. Parse the JSON in `result.content[0].text`. A valid preview returns
+   `confirmation_required` with a `review` and an `operation_token`. No
+   transaction changes at this step.
+2. Show the review to the user, including the parts, notes or attachments that
+   will be removed. Wait for explicit approval. Keep the token private.
+3. Within 15 minutes, repeat the same tool and arguments with `confirmed` set to
+   `true` and add the returned `operation_token` to `arguments`. To undo a split,
+   either a parent or child ID works. Use the same ID in both calls. Deletion
+   requires the parent ID.
+4. If a response is lost, retry with the same token and arguments even after a
+   reconnect. The JSON-RPC ID can change. A completed retry returns
+   `duplicate: true`, `changed: false`, the parent transaction ID and the
+   original completion time. Read the ledger again for the current state.
+   Completed receipts are eligible for cleanup after 30 days.
+
+A changed transaction can return `stale_review`. Changing the tool or arguments
+under the same token returns `idempotency_conflict`. A missing, expired or
+unknown token requires a fresh review. If a receipt is no longer available,
+check what already happened before proposing another operation. Always ask
+the user again before submitting a new preview for execution.
+
+Resolve a transfer suggestion before splitting its transaction. If a part
+belongs to a confirmed transfer or one awaiting review after a bank correction,
+resolve the pairing before replacing or removing the parts.
 
 ## Security Considerations
 

@@ -1,0 +1,108 @@
+require "test_helper"
+require "concurrent"
+require "timeout"
+
+class Assistant::LedgerOperationConcurrencyTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  setup do
+    @family = Family.create!(name: "Concurrent ledger changes", currency: "USD")
+    @user = @family.users.create!(first_name: "Owner", email: "owner-#{SecureRandom.uuid}@example.com", password: user_password_test)
+    @account = @family.accounts.create!(owner: @user, name: "Checking", accountable: Depository.new, currency: "USD", balance: 0)
+    @entry = @account.entries.create!(name: "Shop", date: Date.current, amount: 100, currency: "USD", entryable: Transaction.new)
+    @entry.split!([ { name: "A", amount: 50 }, { name: "B", amount: 50 } ])
+  end
+
+  teardown { @family.destroy! }
+
+  test "concurrent deliveries commit one replacement and return one duplicate receipt" do
+    args = replacement
+    results = concurrent_replacements(args, args)
+    assert results.all? { |r| r[:success] }, results.inspect
+    assert_equal 1, results.count { |r| r[:duplicate] }
+    assert_equal [ 30, 70 ], @entry.reload.child_entries.order(:amount).pluck(:amount)
+  end
+
+  test "two different approvals for the same parts cannot both commit" do
+    results = concurrent_replacements(replacement, replacement)
+    assert_equal 1, results.count { |r| r[:success] }, results.inspect
+    assert_equal 1, results.count { |r| r[:error] == "stale_review" }
+  end
+
+  test "a deletion waiting on a part sees the committed note" do
+    part = @entry.child_entries.first
+    result = delete_during_edit { part.update!(notes: "Keep this receipt") }
+
+    assert_equal "stale_review", result[:error]
+    assert_equal "Keep this receipt", part.reload.notes
+    assert_equal 2, @entry.reload.child_entries.count
+  end
+
+  test "an attachment upload can commit while deletion waits on the part" do
+    transaction = @entry.child_entries.first.transaction
+    result = delete_during_edit do
+      transaction.with_lock do
+        transaction.attachments.attach(io: StringIO.new(file_fixture("profile_image.png").binread),
+          filename: "receipt.png", content_type: "image/png")
+      end
+    end
+
+    assert_equal "stale_review", result[:error]
+    assert_equal 1, transaction.reload.attachments.count
+    assert_equal 2, @entry.reload.child_entries.count
+  ensure
+    transaction&.attachments&.purge
+  end
+
+  private
+    def delete_during_edit
+      args = { "id" => @entry.entryable_id, "confirmed" => false }
+      preview = Assistant::Function::DeleteTransaction.new(@user).call(args)
+      args.merge!("confirmed" => true, "operation_token" => preview.fetch(:operation_token))
+      pid = Queue.new
+      worker = nil
+      Entry.transaction do
+        yield
+        worker = Thread.new do
+          Entry.connection_pool.with_connection do |connection|
+            pid << connection.select_value("SELECT pg_backend_pid()")
+            Assistant::Function::DeleteTransaction.new(User.find(@user.id)).call(args)
+          end
+        end
+
+        # Commit the edit only once the deletion is waiting on our connection.
+        Timeout.timeout(10) do
+          backend = Integer(pid.pop)
+          Entry.uncached do
+            until Entry.connection.select_value("SELECT pg_backend_pid() = ANY(pg_blocking_pids(#{backend}))")
+              flunk "deletion did not wait for the edit" unless worker.alive?
+              sleep 0.01
+            end
+          end
+        end
+      end
+      worker.value
+    ensure
+      worker&.join(10)
+    end
+
+    def replacement
+      args = { "id" => @entry.entryable_id, "replace_existing" => true, "splits" => [ { "amount" => "30" }, { "amount" => "70" } ] }
+      preview = Assistant::Function::SplitTransaction.new(@user).call(args.merge("confirmed" => false))
+      args.merge("confirmed" => true, "operation_token" => preview.fetch(:operation_token))
+    end
+
+    def concurrent_replacements(*requests)
+      ready = Concurrent::CountDownLatch.new(requests.size)
+      requests.map do |params|
+        Thread.new do
+          ActiveRecord::Base.connection_pool.with_connection do
+            tool = Assistant::Function::SplitTransaction.new(User.find(@user.id))
+            ready.count_down
+            raise "Workers failed to start" unless ready.wait(10)
+            tool.call(params)
+          end
+        end
+      end.map(&:value)
+    end
+end

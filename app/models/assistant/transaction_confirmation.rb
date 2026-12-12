@@ -103,7 +103,17 @@ module Assistant::TransactionConfirmation
       result = error("confirmation_required", "Present the proposed transaction and wait for explicit confirmation in a separate message.")
       return result unless source_message
 
-      review = I18n.with_locale(user.locale.presence || I18n.default_locale) do
+      review = confirmation_review { yield }
+      proposal = { digest: digest, review: review }
+      if name == "create_transaction"
+        key = params["idempotency_key"].to_s.downcase
+        proposal[:key] = key if valid_uuid?(key)
+      end
+      result.merge(transaction_proposal: proposal)
+    end
+
+    def confirmation_review
+      I18n.with_locale(user.locale.presence || I18n.default_locale) do
         lines = yield.map do |key, value|
           value = I18n.t("transactions.categorizes.show.type_#{value}") if key == :nature
           value = I18n.t("chat.transaction_confirmation.cleared") if value.nil? || value == []
@@ -111,14 +121,10 @@ module Assistant::TransactionConfirmation
           display = value.is_a?(Array) ? JSON.generate(value) : value.to_s.gsub(/\R/, "\n      ")
           "    #{I18n.t("chat.transaction_confirmation.fields.#{key}")}  #{display}"
         end
-        [ I18n.t("chat.transaction_confirmation.#{name}"), lines.join("\n"), I18n.t("chat.transaction_confirmation.reply") ].join("\n\n")
+        sections = [ I18n.t("chat.transaction_confirmation.#{name}"), lines.join("\n") ]
+        sections << I18n.t("chat.transaction_confirmation.reply") if source_message
+        sections.join("\n\n")
       end
-      proposal = { digest: digest, review: review }
-      if name == "create_transaction"
-        key = params["idempotency_key"].to_s.downcase
-        proposal[:key] = key if valid_uuid?(key)
-      end
-      result.merge(transaction_proposal: proposal)
     end
 
     def matching_proposal(params, digest)

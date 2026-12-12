@@ -1138,11 +1138,15 @@ class Family::DataExporterTest < ActiveSupport::TestCase
       { name: "Split fee child", amount: 4, category_id: @category.id }
     ])
     parent_transfer_inflow = create_transaction_entry(destination_account, amount: -104, date: Date.parse("2024-01-25"), name: "Split parent transfer inflow")
-    parent_transfer = Transfer.create!(
+    # The exporter still has to read historical matches on split parents.
+    parent_transfer = Transfer.new(
       outflow_transaction: split_parent_outflow.entryable,
       inflow_transaction: parent_transfer_inflow.entryable,
       status: "confirmed"
     )
+    assert_not parent_transfer.valid?
+    assert parent_transfer.errors.of_kind?(:base, :split_parent)
+    parent_transfer.save!(validate: false)
     child_transfer_inflow = create_transaction_entry(destination_account, amount: -100, date: Date.parse("2024-01-25"), name: "Split child transfer inflow")
     child_transfer = Transfer.create!(
       outflow_transaction: split_children.first.entryable,

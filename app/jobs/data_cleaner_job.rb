@@ -8,6 +8,7 @@ class DataCleanerJob < ApplicationJob
     clean_abandoned_ai_generation_runs
     clean_old_ai_suggestions
     clean_old_ai_comparisons
+    Assistant::LedgerOperation.prune
   end
 
   private

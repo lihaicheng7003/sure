@@ -76,6 +76,22 @@ class TransferMatchesControllerTest < ActionDispatch::IntegrationTest
     assert_empty single_lookup_ids & option_account_ids
   end
 
+  test "a split created after opening the match dialog prevents the match" do
+    debit = create_transaction(amount: 100, account: accounts(:depository))
+    credit = create_transaction(amount: -100, account: accounts(:investment))
+    debit.split!([ { name: "A", amount: 40 }, { name: "B", amount: 60 } ])
+
+    assert_no_difference "Transfer.count" do
+      post transaction_transfer_match_path(debit), params: {
+        transfer_match: { method: "existing", matched_entry_id: credit.id }
+      }
+    end
+
+    assert_redirected_to transactions_path
+    assert_includes flash[:alert], "split parent"
+    assert_equal "standard", credit.reload.transaction.kind
+  end
+
   test "matches existing transaction and creates transfer" do
     inflow_transaction = create_transaction(amount: 100, account: accounts(:depository))
     outflow_transaction = create_transaction(amount: -100, account: accounts(:investment))

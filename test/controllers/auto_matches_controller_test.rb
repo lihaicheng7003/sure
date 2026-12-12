@@ -154,6 +154,24 @@ class AutoMatchesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "funds_movement", inflow_entry.transaction.reload.kind
   end
 
+  test "bulk confirmation skips a historical split parent without losing the other matches" do
+    pairs = [ 100, 200 ].map do |amount|
+      debit = create_transaction(account: accounts(:depository), amount: amount)
+      credit = create_transaction(account: accounts(:credit_card), amount: -amount)
+      debit.split!([ { name: "A", amount: 40 }, { name: "B", amount: 60 } ]) if amount == 100
+      pair = Transfer.new(outflow_transaction: debit.transaction, inflow_transaction: credit.transaction)
+      pair.save!(validate: false)
+      pair
+    end
+
+    patch bulk_update_auto_matches_url, params: { status: "confirmed", transfer_ids: pairs.map(&:id) }
+
+    assert_redirected_to auto_matches_url
+    assert pairs.first.reload.pending?
+    assert pairs.last.reload.confirmed?
+    assert_includes flash[:alert], "1"
+  end
+
   test "bulk update rejects the selected matches" do
     outflow_entry = create_transaction(date: Date.current, account: accounts(:depository), amount: 500)
     inflow_entry = create_transaction(date: Date.current, account: accounts(:credit_card), amount: -500)

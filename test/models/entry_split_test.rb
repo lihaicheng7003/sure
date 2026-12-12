@@ -390,6 +390,74 @@ class EntrySplitTest < ActiveSupport::TestCase
     assert income.reload.split_parent?
   end
 
+  test "a split leg under bank review must survive unsplitting" do
+    parent = create_transaction(account: accounts(:depository), amount: 100)
+    part = parent.split!([ { name: "Principal", amount: 75 }, { name: "Interest", amount: 25 } ]).first
+    credit = create_transaction(account: accounts(:credit_card), amount: -75, external_id: "audit", source: "plaid")
+    pair = Transfer.create!(outflow_transaction: part.transaction, inflow_transaction: credit.transaction, notes: "Fee included")
+    pair.confirm!
+    fee = accounts(:depository).entries.create!(name: "Fee", amount: 3, currency: "USD", date: Date.current, entryable: Transaction.new(transfer_id: pair.id))
+    credit.date = Date.current - 45
+    credit.save_provider_transaction!
+    assert pair.reload.needs_review?
+    assert_equal [ fee.entryable_id ], pair.fee_transactions.ids
+    assert_raises(Entry::SplitPartTransferredError) { parent.reload.unsplit_once! }
+    assert_raises(Entry::SplitPartTransferredError) { parent.reload.resplit!([ { name: "A", amount: 100 } ]) }
+    assert_raises(Entry::SplitPartTransferredError) { parent.reload.destroy_unless_split_part_transferred! }
+    assert_equal 2, parent.reload.child_entries.count
+    assert_equal Date.current - 45, credit.reload.date
+    assert Entry.exists?(fee.id)
+    assert_equal "Fee included", pair.reload.notes
+  end
+
+  test "a pending match prevents a split until the suggestion is resolved" do
+    credit = create_transaction(account: accounts(:credit_card), amount: -100)
+    stale = Entry.find(@entry.id)
+    assert stale.transaction.splittable?
+    transfer = Transfer.create!(inflow_transaction: credit.transaction, outflow_transaction: @entry.transaction)
+    parts = [ { name: "A", amount: 40 }, { name: "B", amount: 60 } ]
+    assert_not @entry.transaction.splittable?
+    assert_not stale.split_once!(parts)
+    assert_raises(ActiveRecord::RecordInvalid) { stale.split!(parts) }
+    assert_not @entry.reload.split_parent?
+    assert transfer.reload.pending?
+    transfer.reject!
+    assert @entry.reload.split_once!(parts)
+  end
+
+  test "a split parent cannot become a new or confirmed transfer leg" do
+    credit = create_transaction(account: accounts(:credit_card), amount: -100)
+    transfer = Transfer.new(inflow_transaction: credit.transaction, outflow_transaction: @entry.transaction)
+    @entry.split!([ { name: "A", amount: 40 }, { name: "B", amount: 60 } ])
+    assert_not transfer.save
+    assert transfer.errors.of_kind?(:base, :split_parent)
+    # Simulate a pending suggestion saved before the split restriction.
+    transfer.save!(validate: false)
+    assert_raises(ActiveRecord::RecordInvalid) { transfer.confirm! }
+    assert transfer.reload.pending?
+    assert_raises(ActiveRecord::RecordInvalid) do
+      @entry.reload.resplit!([ { name: "New A", amount: 20 }, { name: "New B", amount: 80 } ])
+    end
+    assert_equal [ 40, 60 ], @entry.reload.child_entries.order(:amount).pluck(:amount)
+    assert_equal "standard", credit.reload.transaction.kind
+    assert_equal 2, @entry.reload.child_entries.count
+    transfer.reject!
+    assert_not Transfer.exists?(transfer.id)
+  end
+
+  test "a pending match with its own notes or fees is not a disposable suggestion" do
+    part = @entry.split!([ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]).first
+    pair = link_split_part_to_loan(part, status: "pending")
+    pair.update!(notes: "Keep this")
+    assert_raises(Entry::SplitPartTransferredError) { @entry.unsplit_once! }
+
+    pair.update!(notes: nil)
+    fee = create_transaction(amount: 3, entryable: Transaction.new(transfer_id: pair.id))
+    assert_raises(Entry::SplitPartTransferredError) { @entry.destroy_unless_split_part_transferred! }
+    assert Entry.exists?(fee.id)
+    assert pair.reload.pending?
+  end
+
   test "a pending transfer suggestion on a part does not block unsplitting" do
     part = @entry.split!([ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]).first
     link_split_part_to_loan(part, status: "pending")

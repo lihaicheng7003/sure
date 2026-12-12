@@ -36,14 +36,11 @@ class Assistant::Function::SplitTransaction < Assistant::Function
         unsplit_transaction.
 
         In built-in chat, call with confirmed false and wait for the user to approve
-        the proposed change. External clients must show the details and obtain
-        explicit approval before sending confirmed true.
+        the proposed change. External clients must first call with confirmed false,
+        show the returned review, then after approval repeat the same arguments
+        with confirmed true and the returned operation_token. Reuse it on retries.
       INSTRUCTIONS
     end
-  end
-
-  def strict_mode?
-    false
   end
 
   def params_schema
@@ -51,6 +48,7 @@ class Assistant::Function::SplitTransaction < Assistant::Function
       required: %w[id splits confirmed],
       properties: {
         confirmed: Assistant::Function::SplitSupport::CONFIRMED,
+        operation_token: Assistant::Function::LedgerReview::OPERATION_TOKEN,
         id: {
           type: "string",
           description: "Transaction ID from get_transactions"
@@ -82,46 +80,26 @@ class Assistant::Function::SplitTransaction < Assistant::Function
     )
   end
 
-  def call(params = {})
-    found = find_split_transaction(params["id"])
-    return error("not_found", "Transaction with id '#{params["id"]}' not found.") unless found
-
-    transaction, entry = resolve_split_parent(found)
-    return error("not_authorized", "You do not have permission to split this transaction.") unless permitted_to_split?(entry.account)
-
-    replacing = entry.split_parent?
-    if replacing && params["replace_existing"] != true
-      return error("already_split", "Transaction is already split. Pass replace_existing: true with the full set of parts to replace them.")
-    end
-    if !replacing && !transaction.splittable?
-      return error("not_splittable", transaction.not_splittable_reason)
-    end
-
-    splits = build_splits(params["splits"], entry)
-    return splits if splits.is_a?(Hash)
-
-    done = reviewed_split(params, transaction, entry, splits:) do
-      replacing ? entry.resplit!(splits) : entry.split_once!(splits)
-    end
-    return done if done.is_a?(Hash)
-
-    unless done
-      entry.reload
-      transaction.reload
-      return error("not_splittable", transaction.not_splittable_reason)
-    end
-
-    split_response(
-      entry,
-      "Transaction '#{entry.name}' #{replacing ? "re-split" : "split"} into #{splits.size} parts."
-    )
-  rescue Entry::SplitPartTransferredError => e
-    error("split_part_transferred", e.message)
-  rescue ActiveRecord::RecordInvalid => e
-    error("validation_failed", e.record.errors.full_messages.presence&.join("; ") || e.message)
-  end
-
   private
+    def apply_review(params, operation, transaction, entry)
+      replacing = entry.split_parent?
+      if replacing && params["replace_existing"] != true
+        return error("already_split", "Transaction is already split. Pass replace_existing: true with the full set of parts to replace them.")
+      end
+      return error("not_splittable", transaction.not_splittable_reason) unless replacing || transaction.splittable?
+
+      splits = build_splits(params["splits"], entry)
+      return splits if splits.is_a?(Hash)
+
+      reviewed_change(params, operation, transaction, entry, splits:) do
+        changed = replacing ? entry.resplit!(splits) : entry.split_once!(splits)
+        next error("not_splittable", transaction.not_splittable_reason) unless changed
+
+        { success: true, transaction: serialize_split(entry.reload),
+          message: "Transaction '#{entry.name}' #{replacing ? "re-split" : "split"} into #{splits.size} parts." }
+      end
+    end
+
     def build_splits(raw, entry)
       unless raw.is_a?(Array) && raw.size.between?(MIN_SPLITS, MAX_SPLITS)
         return error("invalid_splits", "splits must be an array of #{MIN_SPLITS} to #{MAX_SPLITS} parts.")

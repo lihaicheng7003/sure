@@ -10,6 +10,9 @@ en:
       settings_updated: Auto match settings updated
     bulk_update:
       invalid_selection: Select at least one suggestion to confirm or reject
+      invalid_matches:
+        one: "Skipped 1 invalid transfer match. Please review it."
+        other: "Skipped %{count} invalid transfer matches. Please review them."
       bulk_confirmed:
         one: Confirmed 1 transfer
         other: Confirmed %{count} transfers

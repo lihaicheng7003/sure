@@ -8,14 +8,14 @@ class SplitsController < ApplicationController
 
   def create
     unless @entry.transaction.splittable?
-      redirect_back_or_to transactions_path, alert: t("splits.create.not_splittable")
+      redirect_back_or_to transactions_path, alert: split_unavailable_message
       return
     end
 
     # A rule run, an API request or a double submit can split it between the check above and
     # here; split_once! re-checks under a lock.
     unless @entry.split_once!(build_splits)
-      redirect_back_or_to transactions_path, alert: t("splits.create.not_splittable")
+      redirect_back_or_to transactions_path, alert: split_unavailable_message
       return
     end
     @entry.sync_account_later
@@ -82,6 +82,12 @@ class SplitsController < ApplicationController
   end
 
   private
+
+    def split_unavailable_message
+      return t("activerecord.errors.models.entry.attributes.base.resolve_transfer") if @entry.transaction.paired_for_transfer?
+
+      t("splits.create.not_splittable")
+    end
 
     def set_entry
       @entry = Current.accessible_entries.find(params[:transaction_id])

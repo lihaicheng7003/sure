@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_100000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -285,6 +285,25 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_100000) do
     t.datetime "updated_at", null: false
     t.index ["download_token_digest"], name: "index_archived_exports_on_download_token_digest", unique: true
     t.index ["expires_at"], name: "index_archived_exports_on_expires_at"
+  end
+
+  create_table "assistant_ledger_operations", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.uuid "family_id", null: false
+    t.uuid "parent_transaction_id", null: false
+    t.string "request_digest", null: false
+    t.string "snapshot_digest", null: false
+    t.string "token_digest", null: false
+    t.string "tool", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "user_id", null: false
+    t.index ["account_id"], name: "index_assistant_ledger_operations_on_account_id"
+    t.index ["created_at"], name: "index_assistant_ledger_operations_on_created_at"
+    t.index ["family_id"], name: "index_assistant_ledger_operations_on_family_id"
+    t.index ["token_digest"], name: "index_assistant_ledger_operations_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_assistant_ledger_operations_on_user_id"
   end
 
   create_table "balances", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -3110,6 +3129,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_100000) do
   create_table "transfers", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.decimal "amount", precision: 19, scale: 4, default: "0.0", null: false
     t.datetime "created_at", null: false
+    t.string "creation_key"
     t.uuid "inflow_transaction_id", null: false
     t.text "notes"
     t.uuid "outflow_transaction_id", null: false
@@ -3370,6 +3390,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_100000) do
   add_foreign_key "akahu_accounts", "akahu_items"
   add_foreign_key "akahu_items", "families"
   add_foreign_key "api_keys", "users"
+  add_foreign_key "assistant_ledger_operations", "accounts", on_delete: :cascade
+  add_foreign_key "assistant_ledger_operations", "families", on_delete: :cascade
+  add_foreign_key "assistant_ledger_operations", "users", on_delete: :cascade
   add_foreign_key "balances", "accounts", on_delete: :cascade
   add_foreign_key "binance_accounts", "binance_items"
   add_foreign_key "binance_items", "families"

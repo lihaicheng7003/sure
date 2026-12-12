@@ -27,9 +27,43 @@ class EntryUnsplitConcurrencyTest < ActiveSupport::TestCase
     Entry.where(account_id: account_ids).where.not(parent_entry_id: nil).delete_all
     Entry.where(account_id: account_ids).delete_all
     Transaction.where(id: transaction_ids).delete_all
+    # Provider diagnostics outlive their family through ON DELETE SET NULL.
+    DebugLogEntry.where(family: @family).delete_all
     @checking.destroy
     @loan.destroy
     @family.destroy
+  end
+
+  test "a new match and a first split cannot claim the same transaction" do
+    5.times do
+      entry = @checking.entries.create!(name: "Payment", date: Date.current, amount: 100, currency: "USD", entryable: Transaction.new)
+      credit = @loan.entries.create!(name: "Payment", date: Date.current, amount: -100, currency: "USD", entryable: Transaction.new)
+      transfer = Transfer.new(inflow_transaction: credit.transaction, outflow_transaction: entry.transaction)
+      parts = [ { name: "Principal", amount: 60 }, { name: "Interest", amount: 40 } ]
+      race(split_action: -> { Entry.find(entry.id).split_once!(parts) }, other: -> { transfer.save! },
+        other_may_raise: ActiveRecord::RecordInvalid)
+
+      ActiveRecord::Base.uncached do
+        assert_equal entry.reload.split_parent?, !Transfer.involving(entry.entryable_id).exists?
+      end
+    end
+  end
+
+  test "a bank correction racing an undo keeps the transfer and both parts" do
+    parent, transfer = split_with_part_transfer(status: "confirmed")
+    credit = transfer.inflow_transaction.entry
+    credit.update_columns(source: "plaid", external_id: SecureRandom.uuid)
+    correction = lambda do
+      bank_entry = Entry.find(credit.id)
+      bank_entry.date = Date.current - 45
+      bank_entry.save_provider_transaction!
+    end
+
+    race(split_action: -> { parent.unsplit_once! }, other: correction)
+
+    assert transfer.reload.needs_review?
+    assert_equal Date.current - 45, credit.reload.date
+    assert_equal 2, parent.reload.child_entries.count
   end
 
   test "unsplitting while a part's transfer is confirmed keeps the split or removes the transfer" do

@@ -17,7 +17,7 @@
 # whether the record exists.
 
 class Assistant::Function::DeleteTransaction < Assistant::Function
-  include Assistant::TransactionConfirmation
+  include Assistant::Function::SplitSupport
 
   class << self
     # The tool's stable name; this is the MCP function identifier callers use.
@@ -34,7 +34,9 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
 
         In built-in chat, first call with confirmed false to display the proposed deletion.
         Sure executes the displayed deletion when the user confirms. External clients
-        must show the transaction and obtain explicit confirmation before deleting it.
+        must preview with confirmed false, show the returned review and obtain explicit
+        approval. Repeat the same arguments with confirmed true and the returned
+        operation_token. Reuse that token on retries.
 
         Use get_transactions first to find the transaction id (the same id
         create_transaction returns). Optionally pass account_id as a guard so a
@@ -48,13 +50,6 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
     end
   end
 
-  # This tool is not strict: it validates its own inputs and returns structured
-  # error hashes rather than raising, so a bad call is reported to the model.
-  def strict_mode?
-    false
-  end
-
-  # JSON schema of the parameters this tool accepts, exposed to the model.
   def params_schema
     build_schema(
       required: %w[id confirmed],
@@ -63,7 +58,8 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
           type: "string",
           description: "Transaction ID from get_transactions (the same ID create_transaction returns)."
         },
-        confirmed: { type: "boolean", description: "True only after the user confirms this deletion." },
+        confirmed: Assistant::Function::SplitSupport::CONFIRMED,
+        operation_token: Assistant::Function::LedgerReview::OPERATION_TOKEN,
         account_id: {
           type: "string",
           description: "Optional guard. If provided, the transaction must also belong to this writable account; a mismatch returns not_found."
@@ -72,66 +68,22 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
     )
   end
 
-  # Tool entry point. Resolves a writable transaction, snapshots it, destroys
-  # its root ledger entry (cascading to the transaction), enqueues the
-  # post-delete account sync (best-effort), and returns a result hash. Returns
-  # { success: true, deleted: true, transaction: } on success (with an optional
-  # :warning if the sync could not be enqueued), or an error hash for
-  # not_found / split_child / split_part_transferred / delete_aborted.
-  def call(params = {})
-    transaction = find_transaction(params["id"], params["account_id"])
-    return error("not_found", "No transaction with id '#{params["id"]}' in an account you can write to.") unless transaction
-
-    entry = transaction.entry
-    return error("split_child", "Split child transactions cannot be deleted individually. Delete the split parent instead.") if entry.split_child?
-
-    # Snapshot before destruction so the response never reads destroyed
-    # associations or triggers lazy loads on a deleted record.
-    target = target_details(transaction)
-    confirmation = transaction_confirmation(params, transaction_digest(target)) { target }
-    return confirmation if confirmation
-
-    snapshot = serialize(transaction, entry)
-
-    # 1) Destroy. Entry is the delegated_type root record; destroy! cascades
-    #    to the Transaction child (delegated_type ... dependent: :destroy) and
-    #    wraps itself in a transaction (atomic: fully destroyed or it raises).
-    #    This is the exact record and the same refusal as the native destroy
-    #    action: a split whose part is a transfer leg is not deleted.
-    begin
-      entry.destroy_unless_split_part_transferred!
-    rescue Entry::SplitPartTransferredError
-      return error("split_part_transferred", "A part of this split is linked as a transfer. Remove that transfer before you delete the transaction.")
-    rescue ActiveRecord::RecordNotDestroyed
-      # A before_destroy guard aborted the destroy (e.g. a split child that
-      # slipped past the pre-check, or another constraint). `throw :abort` in
-      # a before_destroy makes destroy! raise RecordNotDestroyed — the record
-      # was NOT deleted.
-      return error("delete_aborted", "Deletion was aborted by a record constraint; the transaction was not deleted.")
-    end
-
-    # 2) Recalculate the account balance/sync window. This is best-effort: the
-    #    transaction is ALREADY deleted at this point, so a failure here must
-    #    NOT be reported as a failed deletion. sync_account_later is
-    #    destroyed?-safe (reads the still-loaded in-memory account).
-    sync_warning = nil
-    begin
-      entry.sync_account_later
-    rescue StandardError => e
-      sync_warning = "Transaction deleted, but the post-delete account sync could not be enqueued (#{e.class}). The balance will recalculate on the next sync."
-    end
-
-    response = {
-      success: true,
-      deleted: true,
-      transaction: snapshot,
-      message: "Deleted #{snapshot[:name]} (#{snapshot[:amount_formatted]} on #{snapshot[:date]})."
-    }
-    response[:warning] = sync_warning if sync_warning
-    response
-  end
-
   private
+    def review_entry(params)
+      find_transaction(params["id"], params["account_id"])&.entry || unavailable
+    end
+
+    def apply_review(params, operation, transaction, entry)
+      return error("split_child", "Split child transactions cannot be deleted individually. Delete the split parent instead.") if entry.split_child?
+
+      reviewed_change(params, operation, transaction, entry) do
+        snapshot = serialize(transaction, entry)
+        entry.destroy!
+        { success: true, deleted: true, transaction: snapshot,
+          message: "Deleted #{snapshot[:name]} (#{snapshot[:amount_formatted]} on #{snapshot[:date]})." }
+      end
+    end
+
     # Resolve a Transaction by id, scoped to accounts the user can WRITE to
     # (owner or full_control share) — the same write gate CreateTransaction
     # uses. `merge(Account.writable_by(user))` is the native set_transaction
@@ -178,10 +130,5 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
       entry.amount_money.format
     rescue StandardError
       "#{entry.amount} #{entry.currency}"
-    end
-
-    # Build a standard error result hash: { success: false, error:, message: }.
-    def error(key, message)
-      { success: false, error: key, message: message }
     end
 end

@@ -16,6 +16,7 @@ zh-CN:
           different_accounts: 必须来自不同账户
           same_family: 必须来自同一家庭
           opposite_amounts: 金额必须方向相反
+          split_parent: "已拆分的原交易无法配对为转账"
           within_days: 必须在 %{count} 天内
   transfer:
     name: 转账至 %{to_account}

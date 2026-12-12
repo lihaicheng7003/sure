@@ -15,9 +15,8 @@ class Entry < ApplicationRecord
   AUTO_EXCLUDED_PENDING_KEY = "auto_excluded_stale_pending".freeze
 
   # Raised when a split would be replaced or removed while one of its parts is
-  # a leg of a confirmed transfer. Destroying that part destroys the transfer
-  # and leaves the other leg behind as a standalone entry, so the transfer has
-  # to be unlinked first.
+  # a leg of a confirmed transfer or one under review. Unlink it explicitly
+  # before an operation that would cascade to the transfer and its fees.
   class SplitPartTransferredError < StandardError; end
 
   attr_accessor :unsplitting
@@ -743,29 +742,30 @@ class Entry < ApplicationRecord
   # when it split.
   def split_once!(splits, lock_attributes: false)
     with_split_lock do |txn|
-      next false if split_parent? || excluded? || txn&.transfer? || txn&.pending?
+      next false if split_parent? || split_child? || excluded? || txn&.transfer? || txn&.pending?
+      next false if txn&.paired_for_transfer?
 
-      split!(splits, lock_attributes: lock_attributes)
+      create_split_children!(splits, lock_attributes: lock_attributes)
       true
     end
   end
 
   # Replaces the children of a split under the same lock, so a concurrent unsplit can't be undone
   # and two edits can't both insert children. Returns false when the entry is no longer a split
-  # parent. Editing an existing split doesn't re-check whether the parent is pending or a transfer:
-  # it creates no new split. Raises SplitPartTransferredError while a part is a leg of a confirmed transfer.
+  # parent. A legacy pairing on the parent has to be resolved first.
   def resplit!(splits)
-    with_split_lock do
+    with_split_lock do |txn|
       next false unless split_parent?
 
+      refuse_paired_parent!(txn)
       unsplit!
-      split!(splits)
+      create_split_children!(splits)
       true
     end
   end
 
   # Unsplits under the same lock. Returns false when another caller already did. Raises
-  # SplitPartTransferredError while a part is a leg of a confirmed transfer.
+  # SplitPartTransferredError while a part is a leg of a confirmed transfer or one under review.
   def unsplit_once!
     with_split_lock do
       next false unless split_parent?
@@ -775,16 +775,24 @@ class Entry < ApplicationRecord
     end
   end
 
-  # Deletes this entry for a user. A split is refused like unsplit! while a part
-  # is a leg of a confirmed transfer: deleting the parent takes the part and its
-  # transfer with it and leaves the other leg behind as a standalone entry.
+  # User deletions must recheck the parts under lock even if the transaction
+  # was unsplit when the request arrived.
   # Syncs and imports that remove entries call destroy! directly.
   def destroy_unless_split_part_transferred!
-    return destroy! unless split_parent?
+    return destroy! unless transaction?
 
-    with_split_lock do
-      refuse_while_split_part_transferred! if split_parent?
-      destroy!
+    with_locked_split(deleting: true) { destroy! }
+  end
+
+  # Hold the same locks while an assistant compares the reviewed parts and
+  # applies the change. A deletion can also cascade to the parent's transfer.
+  def with_locked_split(deleting: false)
+    self.class.transaction do
+      locked_transfer_matches if deleting
+      with_split_lock do |txn|
+        refuse_while_split_part_transferred! if split_parent?
+        yield txn
+      end
     end
   end
 
@@ -806,43 +814,9 @@ class Entry < ApplicationRecord
   #   rules further down (or a later run) don't overwrite them. Tags are only ever added by rules.
   # @return [Array<Entry>] the created child entries
   def split!(splits, lock_attributes: false)
-    total = splits.sum { |s| s[:amount].to_d }
-    unless total == amount
-      raise ActiveRecord::RecordInvalid.new(self), "Split amounts must sum to parent amount (expected #{amount}, got #{total})"
-    end
-
-    self.class.transaction do
-      children = splits.map do |split_attrs|
-        child_transaction = Transaction.new(
-          category_id: split_attrs[:category_id],
-          merchant_id: split_attrs[:merchant_id].presence || entryable.try(:merchant_id),
-          tag_ids: split_attrs[:tag_ids] || [],
-          kind: entryable.try(:kind),
-          investment_activity_label: entryable.try(:investment_activity_label)
-        )
-        if lock_attributes
-          locked_at = Time.current
-          child_transaction.locked_attributes = split_attrs.slice(:category_id, :merchant_id).compact_blank.keys.index_with { locked_at }
-        end
-
-        child_entries.create!(
-          account: account,
-          date: date,
-          name: split_attrs[:name],
-          amount: split_attrs[:amount],
-          currency: currency,
-          notes: split_attrs[:notes],
-          import: import,
-          import_locked: import_locked,
-          excluded: TRUTHY_VALUES.include?(split_attrs[:excluded]),
-          entryable: child_transaction
-        )
-      end
-
-      update!(excluded: true)
-      mark_user_modified!
-
-      children
+    with_split_lock do |txn|
+      refuse_paired_parent!(txn)
+      create_split_children!(splits, lock_attributes: lock_attributes)
     end
   end
 
@@ -856,12 +830,13 @@ class Entry < ApplicationRecord
     update!(reconciled_status: next_status)
   end
 
-  # True when a part of this split is a leg of a confirmed transfer.
+  # Only a plain pending suggestion can be discarded with a part. Imported
+  # pending pairs can already carry their own notes or fee transactions.
   def split_part_transferred?
-    part_ids = split_part_transaction_ids
-
-    Transfer.confirmed.where(outflow_transaction_id: part_ids)
-      .or(Transfer.confirmed.where(inflow_transaction_id: part_ids))
+    pairs = Transfer.involving(split_part_transaction_ids)
+    pairs.where(status: %i[confirmed needs_review])
+      .or(pairs.where.not(notes: [ nil, "" ]))
+      .or(pairs.where(id: Transaction.where.not(transfer_id: nil).select(:transfer_id)))
       .exists?
   end
 
@@ -1119,9 +1094,56 @@ class Entry < ApplicationRecord
       end
     end
 
-    # Takes FOR UPDATE on the transaction row, then on this entry (lock! also reloads both), always
-    # in that order so the split methods can't deadlock each other. Yields the transaction, or nil
-    # for other entryables.
+    def refuse_paired_parent!(txn)
+      return unless txn&.paired_for_transfer?
+
+      errors.add(:base, :resolve_transfer)
+      raise ActiveRecord::RecordInvalid, self
+    end
+
+    def create_split_children!(splits, lock_attributes: false)
+      total = splits.sum { |s| s[:amount].to_d }
+      unless total == amount
+        raise ActiveRecord::RecordInvalid.new(self), "Split amounts must sum to parent amount (expected #{amount}, got #{total})"
+      end
+
+      children = splits.map do |split_attrs|
+        child_transaction = Transaction.new(
+          category_id: split_attrs[:category_id],
+          merchant_id: split_attrs[:merchant_id].presence || entryable.try(:merchant_id),
+          tag_ids: split_attrs[:tag_ids] || [],
+          kind: entryable.try(:kind),
+          investment_activity_label: entryable.try(:investment_activity_label)
+        )
+        if lock_attributes
+          locked_at = Time.current
+          child_transaction.locked_attributes = split_attrs.slice(:category_id, :merchant_id).compact_blank.keys.index_with { locked_at }
+        end
+
+        child_entries.create!(
+          account: account,
+          date: date,
+          name: split_attrs[:name],
+          amount: split_attrs[:amount],
+          currency: currency,
+          notes: split_attrs[:notes],
+          import: import,
+          import_locked: import_locked,
+          excluded: TRUTHY_VALUES.include?(split_attrs[:excluded]),
+          entryable: child_transaction
+        )
+      end
+
+      update!(excluded: true)
+      mark_user_modified!
+
+      children
+    end
+
+    # Lock the transaction first, then its entry. While we wait for a part,
+    # an attachment edit on it may touch the part's entry twice and recheck
+    # its parent FK. NO KEY UPDATE lets that KEY SHARE finish, while still
+    # serializing edits to the parent.
     #
     # Explicit transaction + lock!, not with_lock: Entry#transaction is the delegated_type
     # accessor for the Transaction entryable, so with_lock silently never yields.
@@ -1129,8 +1151,8 @@ class Entry < ApplicationRecord
       self.class.transaction do
         txn = entryable if entryable.is_a?(Transaction)
         txn&.lock!
-        lock!
-        yield txn
+        lock!("FOR NO KEY UPDATE")
+        self.class.uncached { yield txn }
       end
     end
 
@@ -1139,9 +1161,11 @@ class Entry < ApplicationRecord
     # removed on a part at the same time waits and the check sees it.
     def refuse_while_split_part_transferred!
       part_ids = split_part_transaction_ids.pluck(:entryable_id)
-      Transfer.where(outflow_transaction_id: part_ids).or(Transfer.where(inflow_transaction_id: part_ids)).order(:id).lock.pluck(:id)
-      Transaction.where(id: part_ids).order(:id).lock.pluck(:id)
-      raise SplitPartTransferredError, "Remove the transfer on a split part before changing the split" if split_part_transferred?
+      return if part_ids.empty?
+
+      locked_transfer_matches(part_ids, lock_all_legs: true)
+      child_entries.order(:id).lock.pluck(:id)
+      raise SplitPartTransferredError, "Remove the transfer on a split part before changing the split" if Transfer.uncached { split_part_transferred? }
     end
 
     def split_part_transaction_ids
@@ -1183,19 +1207,21 @@ class Entry < ApplicationRecord
       end
     end
 
-    def locked_transfer_matches
-      scope = Transfer.involving(entryable_id).order(:id)
+    def locked_transfer_matches(ids = entryable_id, lock_all_legs: false)
+      scope = Transfer.involving(ids).order(:id)
       # Older rows can share a leg. All their windows still constrain the edit.
       loop do
-        matches = scope.lock.to_a
-        return matches if matches.any?
-        unpaired = Transaction.transaction(requires_new: true) do
-          Transfer.lock_legs(entryable_id)
-          # Release the leg before retrying if a new match won the race.
-          raise ActiveRecord::Rollback if Transfer.uncached { scope.exists? }
-          true
+        locked = Transaction.transaction(requires_new: true) do
+          matches = scope.lock.to_a
+          next matches if matches.any? && !lock_all_legs
+
+          Transfer.lock_legs(ids)
+          # A new pair could have been inserted while waiting for a leg.
+          # Release the locks before retrying in transfer-first order.
+          raise ActiveRecord::Rollback if Transfer.uncached { scope.where.not(id: matches.map(&:id)).exists? }
+          matches
         end
-        return [] if unpaired
+        return locked if locked
       end
     end
 

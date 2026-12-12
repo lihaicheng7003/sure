@@ -1,7 +1,9 @@
 require "test_helper"
+require_relative "../../../support/ledger_review_test_helper"
 
 class Assistant::Function::UnsplitTransactionTest < ActiveSupport::TestCase
   include EntriesTestHelper
+  include LedgerReviewTestHelper
 
   setup do
     @user = users(:family_admin)
@@ -29,11 +31,33 @@ class Assistant::Function::UnsplitTransactionTest < ActiveSupport::TestCase
     assert_equal [ 290, 300 ], @entry.child_entries.order(:amount).pluck(:amount)
   end
 
+  test "adding a note invalidates the approval without exposing note contents" do
+    result = approve_after_change("id" => @entry.entryable_id) do
+      @children.first.update!(notes: "Private receipt number")
+    end
+    assert_equal "confirmation_required", result[:error]
+    assert_includes result.dig(:transaction_proposal, :review), "Notes to remove  1"
+    assert_not_includes result.to_json, "Private receipt number"
+    assert_equal "Private receipt number", @children.first.reload.notes
+  end
+
+  test "an attachment added after review prevents removal" do
+    part = @children.last.transaction
+    result = approve_after_change("id" => @entry.entryable_id) do
+      File.open(file_fixture("profile_image.png")) do |io|
+        part.attachments.attach(io: io, filename: "invoice.png", content_type: "image/png")
+      end
+    end
+    assert_equal "confirmation_required", result[:error]
+    assert_includes result.dig(:transaction_proposal, :review), "Attachments to remove  1"
+    assert_equal 1, part.reload.attachments.count
+  end
+
   test "removes the parts and restores the original" do
     child_ids = @children.map(&:id)
     child_transaction_ids = @children.map(&:entryable_id)
 
-    result = @function.call("confirmed" => true, "id" => @entry.entryable_id)
+    result = reviewed_call("confirmed" => true, "id" => @entry.entryable_id)
 
     assert_equal true, result[:success], result[:message]
     @entry.reload
@@ -45,7 +69,7 @@ class Assistant::Function::UnsplitTransactionTest < ActiveSupport::TestCase
   end
 
   test "accepts the id of a part" do
-    result = @function.call("confirmed" => true, "id" => @children.first.entryable_id)
+    result = reviewed_call("confirmed" => true, "id" => @children.first.entryable_id)
 
     assert_equal true, result[:success], result[:message]
     assert_not @entry.reload.split_parent?

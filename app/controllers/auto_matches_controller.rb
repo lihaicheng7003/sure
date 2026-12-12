@@ -62,6 +62,7 @@ class AutoMatchesController < ApplicationController
       .includes(inflow_transaction: { entry: :account }, outflow_transaction: { entry: :account })
 
     updated_count = 0
+    invalid_count = 0
     transfers.each do |transfer|
       next unless writable_account_ids.include?(transfer.from_account&.id) &&
                   writable_account_ids.include?(transfer.to_account&.id)
@@ -75,6 +76,10 @@ class AutoMatchesController < ApplicationController
           status == "confirmed" ? transfer.confirm! : transfer.reject!
           updated_count += 1
         end
+      rescue ActiveRecord::RecordInvalid => e
+        raise unless e.record == transfer
+
+        invalid_count += 1
       rescue ActiveRecord::RecordNotFound
         # Already rejected (destroyed) by a concurrent action; skip it and
         # keep going through the rest of the selection.
@@ -83,6 +88,7 @@ class AutoMatchesController < ApplicationController
     end
 
     notice = status == "confirmed" ? t(".bulk_confirmed", count: updated_count) : t(".bulk_rejected", count: updated_count)
+    flash[:alert] = t(".invalid_matches", count: invalid_count) if invalid_count.positive?
     redirect_to auto_matches_path, notice: notice
   end
 

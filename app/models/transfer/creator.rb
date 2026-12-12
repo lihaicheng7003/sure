@@ -42,6 +42,7 @@ class Transfer::Creator
       inflow_transaction: inflow_transaction,
       outflow_transaction: outflow_transaction,
       status: "confirmed",
+      creation_key: idempotency_key,
       amount: amount
     )
 
@@ -104,7 +105,7 @@ class Transfer::Creator
     # in favor of returning the old one.
     def find_existing_transfer
       transfer = source_account.entries.find_by(idempotency_key: idempotency_key)&.entryable&.transfer
-      return nil unless transfer
+      return nil unless transfer && transfer.owned_creation_key == idempotency_key
       return nil unless matches_request?(transfer)
 
       transfer
