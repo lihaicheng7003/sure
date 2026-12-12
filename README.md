@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-这是个人财务应用 Sure 的一个独立分支。下列功能与上游 [we-promise/sure 的 cc4110a 版本](https://github.com/we-promise/sure/tree/cc4110ad661537581521cccb2e7137fa73aa7385) 对照整理。
+这是个人财务应用 Sure 的一个独立分支。下列功能与上游 [we-promise/sure 的 93f4d60 版本](https://github.com/we-promise/sure/tree/93f4d60c482c2a31a6fcc52d806392e777ce3a7e) 对照整理。
 
 ## 支付宝与微信支付账单
 

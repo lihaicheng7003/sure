@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-This is an independently maintained fork of the Sure personal finance app. The comparison below uses [we-promise/sure at cc4110a](https://github.com/we-promise/sure/tree/cc4110ad661537581521cccb2e7137fa73aa7385) as its upstream reference.
+This is an independently maintained fork of the Sure personal finance app. The comparison below uses [we-promise/sure at 93f4d60](https://github.com/we-promise/sure/tree/93f4d60c482c2a31a6fcc52d806392e777ce3a7e) as its upstream reference.
 
 ## Alipay and WeChat Pay statement imports
 
