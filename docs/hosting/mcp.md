@@ -158,7 +158,7 @@ At the time of writing, `tools/list` includes:
 | `create_transaction` | Create one confirmed income or expense transaction in a writable account; retries are idempotent |
 | `update_transaction` | Edit a transaction's metadata (name, notes, category, merchant, tags, investment activity label, one-time status) after explicit confirmation (`confirmed: true`) |
 | `delete_transaction` | Permanently delete a transaction in a writable account after showing the transaction and obtaining explicit confirmation (`confirmed: true`) |
-| `split_transaction` / `unsplit_transaction` | After explicit confirmation (`confirmed: true`), split a transaction into parts with their own amounts, categories and tags (optionally excluding some, e.g. a flatmate's share), re-split it, or undo the split |
+| `split_transaction` / `unsplit_transaction` | After explicit confirmation (`confirmed: true`), split a transaction into parts with their own amounts, categories and tags (optionally excluding some, e.g. a flatmate's share), re-split it, or undo the split. Retrying an identical replacement returns the existing parts with `duplicate: true`, preserving their IDs and notes. |
 | `get_transfer_match_candidates` | A transaction's current transfer (including a pending auto-match) or the transactions it could be matched with, as in the "Match transfer" dialog |
 | `match_transfer` | Match a transaction as a transfer with an existing counterpart, or create the counterpart in a target account (e.g. a manual loan). Supports `dry_run` |
 | `review_transfer` | Confirm or reject a pending auto-matched transfer |

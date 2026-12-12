@@ -112,6 +112,25 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
     assert_equal "income", result[:transaction][:classification]
   end
 
+  test "a repeated income split ignores order but preserves the number of each part" do
+    income = create_transaction(account: accounts(:depository), amount: -90, name: "Refund")
+    a = { "amount" => "30", "name" => "A", "tag_ids" => [ tags(:one).id, tags(:two).id ] }
+    b = { "amount" => "30", "name" => "B" }
+    args = { "confirmed" => true, "id" => income.entryable_id, "replace_existing" => true }
+    original = @function.call(args.merge("splits" => [ a, b, a ]))
+    assert original[:success]
+
+    reordered = a.merge("tag_ids" => a["tag_ids"].reverse, "amount" => "30.0000")
+    retry_result = @function.call(args.merge("splits" => [ b, reordered, a ]))
+    assert retry_result[:duplicate]
+    assert_equal original[:transaction], retry_result[:transaction]
+
+    changed = @function.call(args.merge("splits" => [ b, a, b ]))
+    assert changed[:success]
+    assert_not changed[:duplicate]
+    assert_equal %w[A B B], income.child_entries.order(:name).pluck(:name)
+  end
+
   test "rejects negative amounts" do
     result = @function.call(
       "confirmed" => true, "id" => @transaction.id,

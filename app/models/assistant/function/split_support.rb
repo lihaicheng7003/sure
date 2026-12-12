@@ -53,7 +53,8 @@ module Assistant::Function::SplitSupport
       transaction.with_lock do
         entry.lock!
         target = target_details(transaction)
-        previous = serialize_split(entry)[:children]
+        snapshot = serialize_split(entry)
+        previous = snapshot[:children]
         proposed = split_details(splits, transaction) if splits && source_message
         digest = transaction_digest([ target, transaction.merchant_id, previous, splits, proposed ])
         confirmation = transaction_confirmation(params, digest) do
@@ -62,8 +63,34 @@ module Assistant::Function::SplitSupport
           details[:new_parts] = split_review_lines(proposed) if proposed
           details
         end
-        confirmation || yield
+        next confirmation if confirmation
+
+        # Retrying a replacement must not destroy the original parts and
+        # their notes or attachments. Check after approval under the same lock.
+        if splits && same_split?(previous, splits, transaction.merchant_id)
+          next { success: true, duplicate: true, changed: false, transaction: snapshot }
+        end
+
+        yield
       end
+    end
+
+    def same_split?(previous, splits, parent_merchant_id)
+      return false unless previous.size == splits.size
+
+      stored = previous.map do |part|
+        {
+          name: part[:name], excluded: part[:excluded],
+          amount: part[:classification] == "income" ? -part[:amount].to_d : part[:amount].to_d,
+          category_id: part.dig(:category, :id), merchant_id: part.dig(:merchant, :id),
+          tag_ids: part[:tags].pluck(:id).sort
+        }
+      end
+      requested = splits.map do |part|
+        part.merge(merchant_id: part[:merchant_id] || parent_merchant_id, tag_ids: part[:tag_ids].sort)
+      end
+      # Identical amounts can occur more than once, in any order.
+      stored.tally == requested.tally
     end
 
     def split_details(splits, transaction)

@@ -923,6 +923,43 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "retrying a confirmed split replacement preserves its parts and later notes" do
+    entry = create_transaction(account: accounts(:depository), amount: 100, name: "Shop", merchant: merchants(:amazon))
+    entry.split!([ { name: "A", amount: 60 }, { name: "B", amount: 40 } ])
+    args = { id: entry.entryable_id, replace_existing: true, splits: [
+      { name: "Groceries", amount: "75.00", category_id: categories(:food_and_drink).id, tag_ids: [ tags(:one).id ] },
+      { name: "Other", amount: "25", excluded: true }
+    ] }
+
+    with_mcp_env do
+      split = lambda do |rpc_id, confirmed|
+        post "/mcp", params: jsonrpc_request("tools/call", {
+          name: "split_transaction", arguments: args.merge(confirmed:)
+        }, id: rpc_id).to_json, headers: mcp_headers(@token)
+        assert_response :ok
+        JSON.parse(response.parsed_body.dig("result", "content", 0, "text"))
+      end
+
+      assert_equal "confirmation_required", split.call(1, false)["error"]
+      assert_equal %w[A B], entry.child_entries.order(:name).pluck(:name)
+      first = split.call(2, true)
+      assert first["success"], first.inspect
+      part = entry.child_entries.find_by!(name: "Groceries")
+      part.update!(notes: "Keep this receipt")
+      retry_result = split.call(3, true)
+      assert_equal first.dig("transaction", "children"), retry_result.dig("transaction", "children")
+      assert retry_result["success"]
+      assert retry_result["duplicate"]
+      assert_equal "Keep this receipt", part.reload.notes
+
+      args[:splits].last[:excluded] = false
+      changed = split.call(4, true)
+      assert changed["success"]
+      assert_not changed["duplicate"]
+      assert_not entry.child_entries.find_by!(name: "Other").excluded?
+    end
+  end
+
   test "bill payments require a business key and recognize it across different RPC requests" do
     @user.update!(preferences: @user.preferences.to_h.merge("preview_features_enabled" => true))
     series = @user.family.recurring_transactions.create!(
