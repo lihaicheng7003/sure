@@ -105,5 +105,11 @@ module Sure
 
     require_relative "../app/middleware/purchase_pause_expense_query_filter"
     config.middleware.insert_before Rails::Rack::Logger, PurchasePauseExpenseQueryFilter
+
+    # Far-future caching for digest-stamped assets only. Outside
+    # ActionDispatch::Static, which is absent when public_file_server is
+    # disabled, and ahead of Rack::Sendfile, which every stack has.
+    require_relative "../app/middleware/asset_cache_control"
+    config.middleware.insert_before Rack::Sendfile, AssetCacheControl
   end
 end

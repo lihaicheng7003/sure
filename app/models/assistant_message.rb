@@ -18,6 +18,22 @@ class AssistantMessage < Message
     calls.each_value { |call| yield({}, [ call ]) }
   end
 
+  def started! = record_activity!
+
+  def started? = updated_at.present? && updated_at > created_at
+
+  # The time one of its requests waited for its model host isn't the reply's, so the watchdog's time
+  # starts that much later.
+  def waited!(seconds)
+    return unless persisted? && seconds.positive?
+
+    # A stale worker must not move a completed reply's confirmation timestamp.
+    self.class.pending.where(id: id, updated_at: updated_at).update_all(updated_at: updated_at + seconds)
+  end
+
+  # What its requests are known by at a local model host's gate: one chat can have two replies at once.
+  def gate_id = "reply:#{id}"
+
   def record_activity!
     with_active_response { }
   end

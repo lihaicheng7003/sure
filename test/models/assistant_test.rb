@@ -22,10 +22,15 @@ class AssistantTest < ActiveSupport::TestCase
 
   test "guest registry leaves out the tools that change categories and tags" do
     guest_classes = Assistant.function_classes(family_guest)
+    # With preview features on, so a preview-gated tool in the list is offered
+    # to the member and the comparison is about the guest rule alone.
+    member = users(:family_admin)
+    member.update!(preferences: (member.preferences || {}).merge("preview_features_enabled" => true))
+    member_classes = Assistant.function_classes(member)
 
     Assistant::FAMILY_CONFIG_FUNCTION_CLASSES.each do |fn_class|
       assert_not_includes guest_classes, fn_class
-      assert_includes Assistant.function_classes(users(:family_admin)), fn_class
+      assert_includes member_classes, fn_class
     end
     assert_includes guest_classes, Assistant::Function::GetCategories
   end
@@ -355,6 +360,21 @@ class AssistantTest < ActiveSupport::TestCase
     end
   end
 
+  test "revocation while waiting for a model slot cancels the request before it leaves the worker" do
+    pending = pending_assistant_message
+    @assistant.stubs(:get_model_provider).returns(@provider)
+    pending.expects(:waited!).with do |_seconds|
+      User.where(id: @chat.user_id).update_all(ai_enabled: false)
+      true
+    end
+    @provider.expects(:chat_response).never
+
+    @assistant.respond_to(@message, assistant_message: pending)
+
+    assert_not Message.exists?(pending.id)
+    assert_nil @chat.reload.error
+  end
+
   test "revocation between the provider response and a tool round cancels the turn" do
     pending = pending_assistant_message
     request = provider_function_request(id: "read", call_id: "read", function_name: "get_accounts", function_args: "{}")
@@ -388,7 +408,7 @@ class AssistantTest < ActiveSupport::TestCase
     @assistant.respond_to(@message, assistant_message: pending)
 
     assert_not Message.exists?(pending.id)
-    assert_equal I18n.t("chat.errors.no_response"), @chat.reload.presentable_error_message
+    assert_equal I18n.t("chat.errors.timed_out"), @chat.reload.presentable_error_message
   end
 
   test "uses the completed response when a provider delivers text without stream chunks" do
@@ -1577,6 +1597,57 @@ class AssistantTest < ActiveSupport::TestCase
     assert_equal "Checking net worth", tool_call_entry[:reasoning_content]
     assert_equal "call_abc", tool_result_entry[:tool_call_id]
     assert_not tool_result_entry.key?(:name), "tool messages must not carry the deprecated `name` field"
+  end
+
+
+  # Which built-in provider chat uses (Assistant.builtin_provider), over Provider::Registry's factories.
+  test "Assistant.builtin_provider returns openai by default" do
+    openai = mock("openai")
+    Provider::Registry.stubs(:openai).returns(openai)
+    Provider::Registry.stubs(:anthropic).returns(mock("anthropic"))
+    Setting.stubs(:llm_provider).returns("openai")
+
+    assert_same openai, Assistant.builtin_provider
+  end
+
+  test "Assistant.builtin_provider returns anthropic when selected" do
+    anthropic = mock("anthropic")
+    Provider::Registry.stubs(:openai).returns(mock("openai"))
+    Provider::Registry.stubs(:anthropic).returns(anthropic)
+    Setting.stubs(:llm_provider).returns("anthropic")
+
+    assert_same anthropic, Assistant.builtin_provider
+  end
+
+  test "Assistant.builtin_provider falls back to the configured provider when the selected one is unconfigured" do
+    openai = mock("openai")
+    Provider::Registry.stubs(:openai).returns(openai)
+    Provider::Registry.stubs(:anthropic).returns(nil)
+    Setting.stubs(:llm_provider).returns("anthropic")
+
+    assert_same openai, Assistant.builtin_provider
+  end
+
+  test "Assistant.builtin_provider follows LLM_PROVIDER over a stored choice" do
+    original = Setting.raw_llm_provider
+    Setting.llm_provider = "openai"
+    anthropic = mock("anthropic")
+    Provider::Registry.stubs(:openai).returns(mock("openai"))
+    Provider::Registry.stubs(:anthropic).returns(anthropic)
+
+    with_env_overrides("LLM_PROVIDER" => "anthropic") do
+      assert_same anthropic, Assistant.builtin_provider
+    end
+  ensure
+    Setting.llm_provider = original
+  end
+
+  test "Assistant.builtin_provider returns nil when no provider is configured" do
+    Provider::Registry.stubs(:openai).returns(nil)
+    Provider::Registry.stubs(:anthropic).returns(nil)
+    Setting.stubs(:llm_provider).returns("openai")
+
+    assert_nil Assistant.builtin_provider
   end
 
   private

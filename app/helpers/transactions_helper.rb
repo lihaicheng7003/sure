@@ -1,7 +1,6 @@
 module TransactionsHelper
   def transfer_only_totals?(totals)
-    totals.income_money.zero? && totals.expense_money.zero? &&
-      (totals.transfer_inflow_money.amount.positive? || totals.transfer_outflow_money.amount.positive?)
+    totals.count.positive? && totals.transfer_count == totals.count
   end
 
   def transaction_calendar_month

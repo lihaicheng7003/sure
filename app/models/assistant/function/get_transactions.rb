@@ -18,6 +18,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
         Amount filters and order use the family currency at the transaction date. Unpriced rows rank last.
         When reporting totals or threshold matches, name any unconverted_currencies whose amounts could not be evaluated.
         total_income and total_expenses cover all pages, excluding tax-advantaged accounts and amounts without FX.
+        These totals include entries excluded from reports. investment_activity_label identifies investment activity.
       INSTRUCTIONS
     end
   end
@@ -126,6 +127,11 @@ class Assistant::Function::GetTransactions < Assistant::Function
   end
 
   def call(params = {})
+    # A provider outside strict mode may send keys the schema does not
+    # declare; Transaction::Search must only see the declared filters.
+    unknown = params.keys - params_schema[:properties].keys.map(&:to_s)
+    raise ArgumentError, "Unknown arguments: #{unknown.join(", ")}" if unknown.any?
+
     search_params = params.except("order", "page", "page_size", "sort_by")
     search_params["status"] = search_params.delete("statuses") if search_params.key?("statuses")
 
@@ -150,7 +156,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       family,
       filters: search_params,
       accessible_account_ids: accessible_account_ids,
-      family_currency_amounts: true
+      family_currency_amounts: true, include_excluded_amounts: true
     )
     transactions_query = search.transactions_scope
     ascending = params["order"] == "asc"
@@ -198,6 +204,8 @@ class Assistant::Function::GetTransactions < Assistant::Function
       # The tool description tells the caller that an absent key means false.
       row[:pending] = true if txn.pending?
       row[:excluded] = true if entry.excluded?
+
+      row[:investment_activity_label] = txn.investment_activity_label if txn.investment_activity_label.present?
 
       # A transfer's two legs can sit on either side of a sharing boundary: the
       # visible leg is legitimately in this result, but naming the account on

@@ -131,7 +131,6 @@ class Chat < ApplicationRecord
   def ask_assistant_later(message)
     clear_error
     pending = messages.create!(type: "AssistantMessage", reply_to: message, content: "", ai_model: message.ai_model, status: :pending)
-    broadcast_pending_status(pending, busy: true) if BackgroundJobHealth.ai_busy?
     AssistantResponseJob.perform_later(message, pending)
     pending
   end
@@ -145,9 +144,10 @@ class Chat < ApplicationRecord
     return unless messages.pending.where(reply_to_id: [ nil, message.id ]).exists?(assistant_message.id)
 
     assistant_message.with_delivery do
+      status = pending_status(assistant_message)
       next unless assistant_message.prepare_delivery!
       check_assistant_consent!
-      broadcast_pending_status(assistant_message)
+      broadcast_pending_status(assistant_message, status)
       assistant.respond_to(message, assistant_message: assistant_message)
     rescue ResponseCancelled
       assistant_message.discard_partial_response!
@@ -160,20 +160,20 @@ class Chat < ApplicationRecord
     raise ResponseCancelled if !family.assistant_enabled? || Ai::Consent.denial(:chat, user: owner, family: family)
   end
 
-  # Not broadcast_update: it adds `chat` to the locals and drops a nil bubble.
-  def hold_reservation
-    Turbo::StreamsChannel.broadcast_update_to self, targets: ChatReservation::TARGETS, partial: "chats/reservation",
-                                              locals: { bubble: ChatReservation.bubble(ChatReservation.hold!) }
-  rescue => e
-    Rails.logger.warn("ChatReservation hold failed: #{e.class}: #{e.message}")
+  # What a pending bubble says: whether other interactive requests are ahead of the reply at its
+  # local model host. Broadcast when its job starts, and as each of its requests does.
+  def pending_status(assistant_message)
+    gate = model_gate
+    in_line = gate && (assistant_message.started? ? gate.behind_interactive?(assistant_message.gate_id) : gate.interactive?)
+    I18n.t(in_line ? "chats.waiting_in_line" : "chats.thinking")
   end
 
-  # The pending bubble says "busy" while the response waits behind another AI
-  # job, and "Thinking" once its job starts.
-  def broadcast_pending_status(assistant_message, busy: false)
-    broadcast_update target: ActionView::RecordIdentifier.dom_id(assistant_message, :status),
-                     html: I18n.t(busy ? "chats.ai_busy" : "chats.thinking")
+  def broadcast_pending_status(assistant_message, status = pending_status(assistant_message))
+    broadcast_update target: ActionView::RecordIdentifier.dom_id(assistant_message, :status), html: status
   end
+
+  # The id its tools' AI requests carry (Ai::CallContext.job).
+  def correlation_id = "chat:#{id}"
 
   # How long a pending "Thinking…" bubble may wait before the browser watchdog
   # reports it as undelivered. Configurable because a local model on slow
@@ -221,6 +221,11 @@ class Chat < ApplicationRecord
   # round, so a browser polling during that work can return immediately.
   def handle_undelivered_response!(assistant_message)
     return false unless assistant_message.is_a?(AssistantMessage)
+
+    if assistant_message.pending? && in_line?(assistant_message)
+      broadcast_pending_status(assistant_message, I18n.t("chats.waiting_in_line"))
+      return false
+    end
 
     last_activity = nil
     resolved = Message.transaction do
@@ -285,12 +290,27 @@ class Chat < ApplicationRecord
         .or(answers.where(reply_to_id: nil).where("created_at >= ?", source.created_at)).ordered.last
     end
 
+    def model_gate = BackgroundJobHealth.model_gate(Ai::Sequencer.chat_endpoint(user))
+
+    # Its job is queued, or its request waits for a place at its local model host's gate.
+    def in_line?(assistant_message)
+      return BackgroundJobHealth.reply_queued?(assistant_message) unless assistant_message.started?
+
+      model_gate&.waiting?(assistant_message.gate_id) || false
+    end
+
+    # A reply whose job started took too long; one whose job never did was lost, or no worker runs it.
     def undelivered_error_payload(assistant_message)
+      reason = if assistant_message.started?
+        "AssistantResponseJob started and didn't answer within #{self.class.response_timeout.inspect}"
+      else
+        "The background worker did not process AssistantResponseJob"
+      end
+
       {
-        message: I18n.t("chat.errors.no_response"),
-        technical_message: "Assistant response stopped making progress for message ##{assistant_message.id} " \
-          "(model #{assistant_message.ai_model}). " \
-          "#{BackgroundJobHealth.summary}",
+        message: I18n.t(assistant_message.started? ? "chat.errors.timed_out" : "chat.errors.no_response"),
+        technical_message: "Assistant response was never delivered. #{reason} " \
+          "for message ##{assistant_message.id} (model #{assistant_message.ai_model}). #{BackgroundJobHealth.summary}",
         type: "DeliveryTimeout"
       }
     end
@@ -299,7 +319,7 @@ class Chat < ApplicationRecord
       DebugLogEntry.capture(
         category: "assistant",
         level: "error",
-        message: "Assistant response timed out waiting for progress",
+        message: assistant_message.started? ? "Assistant response not delivered in time" : "Assistant response not delivered — background worker likely down or not polling the AI queues",
         source: "chat.delivery_timeout",
         metadata: {
           chat_id: id,

@@ -5,8 +5,12 @@ zh-CN:
       create_transaction: "请核对即将创建的交易"
       update_transaction: "请核对即将修改的交易"
       delete_transaction: "请核对即将永久删除的交易"
+      split_transaction: "请核对即将拆分的交易"
+      unsplit_transaction: "请核对即将移除的拆分明细并恢复原交易"
       reply: "同意以上明细请回复“确认”。"
       cleared: "（清空）"
+      enabled: "是"
+      disabled: "否"
       fields:
         transaction: "交易编号"
         account: "账户"
@@ -26,6 +30,10 @@ zh-CN:
         new_category: "新分类"
         new_merchant: "新商户"
         new_tags: "新标签"
+        new_one_time: "一次性交易"
+        new_activity_label: "投资活动"
+        removed_parts: "将移除的明细"
+        new_parts: "新拆分明细"
     write_recovery:
       unverified: 以下已确认项目缺少对应回执。请核对账本，仅重新提交尚未完成的项目。
       failed_attempts: "以下项目未完成。请核对各项失败原因，仅重新提交需要处理的项目。"
@@ -34,6 +42,8 @@ zh-CN:
         create_transaction: "已创建交易"
         update_transaction: "已更新交易"
         delete_transaction: "已删除交易"
+        split_transaction: "已拆分交易"
+        unsplit_transaction: "已恢复原交易"
         create_goal: "已创建储蓄目标"
         import_bank_statement: "已创建待核对的对账单导入记录"
         record_valuation: "已记录估值"
@@ -65,3 +75,4 @@ zh-CN:
       misconfigured: AI 提供商配置不正确，请联系您的管理员。
       default: 生成回复失败，请重试。
       no_response: 助手未响应。后台工作进程可能已停止，或 AI 尚未完全配置。请重试。
+      timed_out: 助手回复耗时过长，请重试。

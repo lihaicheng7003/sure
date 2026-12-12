@@ -73,6 +73,7 @@ class Assistant::Function::GetHoldings < Assistant::Function
     paginated_holdings = ordered_holdings[pagy.offset, pagy.limit] || []
 
     open_lots = Holding.open_lots_for(paginated_holdings)
+    Holding.preload_avg_costs(paginated_holdings, open_lots: open_lots)
 
     normalized_holdings = paginated_holdings.map do |holding|
       account_weight = holding.weight(unconvertible: nil)&.round(2)
@@ -120,6 +121,7 @@ class Assistant::Function::GetHoldings < Assistant::Function
         acquired_on: lot.acquired_on,
         quantity: lot.qty.to_f,
         unit_cost: unit_cost&.amount&.to_f,
+        currency: lot.currency,
         formatted_unit_cost: unit_cost&.format,
         manual_cost: lot.manual_cost?
       }

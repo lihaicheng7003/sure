@@ -8,16 +8,13 @@ export default class extends Controller {
     clearTimeout(this.searchTimeout);
   }
 
-  searchOnBlur({ target, relatedTarget }) {
+  searchOnBlur({ target }) {
     clearTimeout(this.searchTimeout);
-    const popover = relatedTarget?.closest('[data-controller~="DS--popover"]');
-    if (
-      target.value === target.defaultValue ||
-      (popover && this.element.contains(popover))
-    )
-      return;
+    if (target.value === target.defaultValue) return;
 
+    // Tab also focuses the filter button. Only defer to an open menu.
     this.searchTimeout = setTimeout(() => {
+      if (target === document.activeElement) return;
       const openTrigger = this.element.querySelector(
         '[data-ds--popover-target="button"][aria-expanded="true"]',
       );
@@ -44,6 +41,7 @@ export default class extends Controller {
   // The text search shares this form and can submit while the panel is closed.
   // Only the panel's filters belong to the draft.
   discard() {
+    clearTimeout(this.searchTimeout);
     if (!this.hasMenuTarget) return;
     for (const input of this.menuTarget.querySelectorAll("input[name]")) {
       if (input.type === "checkbox") {

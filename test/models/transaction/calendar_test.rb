@@ -36,6 +36,22 @@ class Transaction::CalendarTest < ActiveSupport::TestCase
     assert_equal first.count, search.posted_transactions_on(@date).count
   end
 
+  test "list and calendar include posted amounts that merchant reporting excludes" do
+    add(100)
+    add(20).update!(excluded: true)
+    args = { accessible_account_ids: [ @account.id ] }
+    ledger = Transaction::Search.new(@family, **args, include_excluded_amounts: true)
+    reporting = Transaction::Search.new(@family, **args)
+    calendar = Transaction::Calendar.new(ledger)
+    assert_not_equal ledger.cache_key_base, reporting.cache_key_base
+    assert_equal 120, ledger.totals.expense_money.amount
+    assert_equal ledger.totals, calendar.days.fetch(@date)
+    assert_equal ledger.totals, calendar.totals
+    assert_equal 100, reporting.totals.expense_money.amount
+    assert_equal 1, reporting.totals.expense_count
+    assert_equal 2, ledger.totals.expense_count
+  end
+
   test "FX is rounded just once in the monthly total and any displayed rounding difference is disclosed" do
     ExchangeRate.create!(from_currency: "SGD", to_currency: "USD", date: @date, rate: 0.755)
     [ @date, @date.tomorrow ].each { |date| add(1, date: date, currency: "SGD") }

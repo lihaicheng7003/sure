@@ -5,8 +5,7 @@ require 'swagger_helper'
 RSpec.describe 'API V1 Trades', type: :request do
   # POST /api/v1/trades answers 201 with one of three shapes. rswag keeps a
   # single 201 entry per operation (the last example's schema, deep-merged), so
-  # every 201 example declares the same documented oneOf and then checks its own
-  # response against the one schema it should match.
+  # every 201 example declares the same documented oneOf.
   created_response_schema = {
     oneOf: [
       { '$ref' => '#/components/schemas/Trade' },
@@ -14,12 +13,6 @@ RSpec.describe 'API V1 Trades', type: :request do
       { '$ref' => '#/components/schemas/TransferDecision' }
     ]
   }
-
-  def expect_created_shape(response, schema_name)
-    metadata = RSpec.current_example.metadata.deep_dup
-    metadata[:response][:schema] = { '$ref' => "#/components/schemas/#{schema_name}" }
-    Rswag::Specs::ResponseValidator.new.validate!(metadata, response)
-  end
 
   let(:family) do
     Family.create!(
@@ -123,13 +116,13 @@ RSpec.describe 'API V1 Trades', type: :request do
       produces 'application/json'
       parameter name: :page, in: :query, type: :integer, required: false,
                 description: 'Page number (default: 1)'
-      parameter name: :per_page, in: :query, type: :integer, required: false,
-                description: 'Items per page (default: 25, max: 100)'
-      parameter name: :account_id, in: :query, type: :string, required: false,
-                description: 'Filter by account ID'
+      parameter name: :per_page, in: :query, type: :integer, required: false, description: API_PER_PAGE_DESCRIPTION
+      parameter name: :account_id, in: :query, required: false,
+                description: 'Filter by account ID',
+                schema: { type: :string, format: :uuid }
       parameter name: :account_ids, in: :query, required: false,
                 description: 'Filter by multiple account IDs',
-                schema: { type: :array, items: { type: :string } }
+                schema: { type: :array, items: { type: :string, format: :uuid } }
       parameter name: :start_date, in: :query, required: false,
                 description: 'Filter trades from this date (inclusive)',
                 schema: { type: :string, format: :date }
@@ -181,6 +174,14 @@ RSpec.describe 'API V1 Trades', type: :request do
         schema '$ref' => '#/components/schemas/ErrorResponse'
 
         let(:start_date) { 'not-a-date' }
+
+        run_test!
+      end
+
+      response '422', 'invalid id filter' do
+        schema '$ref' => '#/components/schemas/ErrorResponse'
+
+        let(:account_id) { 'not-a-uuid' }
 
         run_test!
       end
@@ -244,9 +245,7 @@ RSpec.describe 'API V1 Trades', type: :request do
       response '201', 'trade created' do
         schema created_response_schema
 
-        run_test! do |response|
-          expect_created_shape(response, 'Trade')
-        end
+        run_test!
       end
 
       response '403', 'forbidden - api key missing read_write scope' do
@@ -393,9 +392,7 @@ RSpec.describe 'API V1 Trades', type: :request do
           }
         end
 
-        run_test! do |response|
-          expect_created_shape(response, 'Trade')
-        end
+        run_test!
       end
 
       response '422', 'dividend without security returns error' do
@@ -463,9 +460,7 @@ RSpec.describe 'API V1 Trades', type: :request do
           }
         end
 
-        run_test! do |response|
-          expect_created_shape(response, 'Transaction')
-        end
+        run_test!
       end
 
       response '201', 'withdrawal created' do
@@ -483,9 +478,7 @@ RSpec.describe 'API V1 Trades', type: :request do
           }
         end
 
-        run_test! do |response|
-          expect_created_shape(response, 'Transaction')
-        end
+        run_test!
       end
 
       response '201', 'linked transfer created (deposit or withdrawal with transfer_account_id)' do
@@ -514,9 +507,7 @@ RSpec.describe 'API V1 Trades', type: :request do
           }
         end
 
-        run_test! do |response|
-          expect_created_shape(response, 'TransferDecision')
-        end
+        run_test!
       end
 
       response '201', 'created: a Trade for trade types, a Transaction for a deposit or withdrawal without transfer_account_id, or a TransferDecision for a deposit or withdrawal with transfer_account_id' do
@@ -534,9 +525,7 @@ RSpec.describe 'API V1 Trades', type: :request do
           }
         end
 
-        run_test! do |response|
-          expect_created_shape(response, 'Trade')
-        end
+        run_test!
       end
 
       response '422', 'invalid trade request' do

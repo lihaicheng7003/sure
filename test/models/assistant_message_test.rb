@@ -56,6 +56,15 @@ class AssistantMessageTest < ActiveSupport::TestCase
     assert_not Message.exists?(job_copy.id)
   end
 
+  test "a stale job leaving the queue cannot change a completed review timestamp" do
+    reply = AssistantMessage.create!(chat: @chat, content: "", status: :pending, ai_model: "test")
+    stale = AssistantMessage.find(reply.id)
+    reply.complete_response!(content: "Please review")
+    completed_at = reply.updated_at
+    stale.waited!(60)
+    assert_equal completed_at, reply.reload.updated_at
+  end
+
   test "append_text! refuses to resurrect a bubble the watchdog demoted to failed" do
     message = AssistantMessage.create!(chat: @chat, content: "", ai_model: "gpt-4.1", status: :pending)
     job_copy = AssistantMessage.find(message.id)

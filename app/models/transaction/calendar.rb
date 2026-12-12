@@ -16,7 +16,8 @@ class Transaction::Calendar
     values = @days.values
     @totals = Transaction::Search::Totals.new(values.sum(&:count), 0,
       values.sum(zero, &:income_money), values.sum(zero, &:expense_money),
-      values.sum(zero, &:transfer_inflow_money), values.sum(zero, &:transfer_outflow_money))
+      values.sum(zero, &:transfer_inflow_money), values.sum(zero, &:transfer_outflow_money),
+      values.sum(&:transfer_count), values.sum(&:expense_count))
   end
 
   def grid_dates

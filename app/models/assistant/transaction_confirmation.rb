@@ -1,5 +1,5 @@
 module Assistant::TransactionConfirmation
-  TOOLS = %w[create_transaction update_transaction delete_transaction].freeze
+  TOOLS = %w[create_transaction update_transaction delete_transaction split_transaction unsplit_transaction].freeze
   AFFIRMATIVE = /\A(?:确认(?:以上|上述)?(?:创建|记录|交易|调整|执行|修改|更新|删除)?|同意|执行|可以|好的?|是的?|yes|confirm|proceed|do it)[。！!.\s]*\z/i
 
   def self.proposals(tool_calls)
@@ -103,9 +103,8 @@ module Assistant::TransactionConfirmation
       result = error("confirmation_required", "Present the proposed transaction and wait for explicit confirmation in a separate message.")
       return result unless source_message
 
-      fields = yield
       review = I18n.with_locale(user.locale.presence || I18n.default_locale) do
-        lines = fields.map do |key, value|
+        lines = yield.map do |key, value|
           value = I18n.t("transactions.categorizes.show.type_#{value}") if key == :nature
           value = I18n.t("chat.transaction_confirmation.cleared") if value.nil? || value == []
           # Keep multiline notes inside the literal Markdown block.

@@ -3,6 +3,7 @@
 class Assistant::WriteReceipt
   RECORDS = {
     "create_transaction" => "transaction", "update_transaction" => "transaction", "delete_transaction" => "transaction",
+    "split_transaction" => "transaction", "unsplit_transaction" => "transaction",
     "create_goal" => nil, "import_bank_statement" => nil, "record_valuation" => nil, "update_budget" => nil,
     "create_tag" => "tag", "update_tag" => "tag", "create_category" => "category", "update_category" => "category",
     "delete_category" => nil, "create_rule" => "rule", "update_rule" => "rule", "apply_rule" => "rule",

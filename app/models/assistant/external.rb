@@ -79,12 +79,14 @@ class Assistant::External < Assistant::Base
     client = build_client
     messages = build_conversation_messages(message)
 
-    model = client.chat(
-      messages: messages,
-      user: "sure-family-#{chat.user.family_id}",
-      before_request: -> { assistant_message.with_active_response { chat.check_assistant_consent! } }
-    ) do |text|
-      raise Chat::ResponseCancelled unless assistant_message.append_text!(text)
+    model = Ai::Sequencer.external_chat(chat.user) do
+      client.chat(
+        messages: messages,
+        user: "sure-family-#{chat.user.family_id}",
+        before_request: -> { assistant_message.with_active_response { chat.check_assistant_consent! } }
+      ) do |text|
+        raise Chat::ResponseCancelled unless assistant_message.append_text!(text)
+      end
     end
 
     if assistant_message.content.blank?

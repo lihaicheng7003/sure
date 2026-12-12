@@ -106,6 +106,43 @@ class Transactions::FiltersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "preserves the reconciliation filter checked state and offers clear filters" do
+    @user.family.update!(manual_reconciliation: true)
+
+    get filters_transactions_url(q: { reconcile_status: [ "reconciled" ] }),
+        headers: { "Turbo-Frame" => "transaction-filters" }
+
+    assert_response :success
+    assert_select "input[name='q[reconcile_status][]'][value='reconciled'][checked]"
+    assert_select "input[name='q[reconcile_status][]'][value='unreconciled'][checked]", count: 0
+    assert_select "input[name='q[reconcile_status][]'][value='cleared'][checked]", count: 0
+    assert_select "turbo-frame#transaction-filters" do
+      assert_select "a[href=?][data-turbo-frame='_top']", transactions_path(clear_filters: true)
+    end
+  end
+
+  test "checks no reconciliation box for an unknown or absent status" do
+    @user.family.update!(manual_reconciliation: true)
+
+    [ { reconcile_status: [ "bogus" ] }, {} ].each do |q|
+      get filters_transactions_url(q: q), headers: { "Turbo-Frame" => "transaction-filters" }
+
+      assert_response :success
+      assert_select "input[name='q[reconcile_status][]']", count: Entry.reconciled_statuses.size
+      assert_select "input[name='q[reconcile_status][]'][checked]", count: 0
+    end
+  end
+
+  test "omits the reconciliation filter when manual reconciliation is off" do
+    @user.family.update!(manual_reconciliation: false)
+
+    get filters_transactions_url(q: { reconcile_status: [ "reconciled" ] }),
+        headers: { "Turbo-Frame" => "transaction-filters" }
+
+    assert_response :success
+    assert_select "input[name='q[reconcile_status][]']", count: 0
+  end
+
   test "filter menu loads the merchant list on demand and keeps selected merchants in the form" do
     get filters_transactions_url(q: { merchants: [ "Amazon" ] }),
         headers: { "Turbo-Frame" => "transaction-filters" }
@@ -115,6 +152,28 @@ class Transactions::FiltersControllerTest < ActionDispatch::IntegrationTest
       assert_select "input[type=hidden][name='q[merchants][]'][value=?]", "Amazon"
     end
     assert_select "input[type=checkbox][name='q[merchants][]']", count: 0
+  end
+
+  test "a drill-down preselects editable accounts without also submitting stale hidden IDs" do
+    ids = [ accounts(:depository).id, accounts(:credit_card).id ]
+
+    get filters_transactions_url(q: { account_ids: ids, active_accounts_only: "false" }),
+        headers: { "Turbo-Frame" => "transaction-filters" }
+
+    assert_response :success
+    selected = css_select("input[type=checkbox][name='q[account_ids][]'][checked]").map { |input| input["value"] }
+    assert_equal ids.sort, selected.sort
+    assert_select "input[type=hidden][name='q[account_ids][]']", count: 0
+    assert_select "input[name='q[active_accounts_only]']", count: 0
+  end
+
+  test "without an account filter the menu submits no accounts by default" do
+    get filters_transactions_url, headers: { "Turbo-Frame" => "transaction-filters" }
+
+    assert_response :success
+    assert_select "input[name='q[account_ids][]'][checked]", count: 0
+    assert_select "input[type=hidden][name='q[account_ids][]']", count: 0
+    assert_select "input[name='q[active_accounts_only]']", count: 0
   end
 
   test "requires authentication" do

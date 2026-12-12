@@ -8,6 +8,7 @@
   <%= hidden_field_tag :month, transaction_calendar_month if transaction_calendar_month %>
   <%= hidden_field_tag :locale, locale_from_param if locale_from_param %>
   <%= transaction_filter_hidden_fields(@q.slice(:active_accounts_only)) %>
+  <%= form.hidden_field :budget_id, value: @q[:budget_id] if @q[:budget_id] %>
 
   <div class="flex flex-wrap gap-2 mb-4">
     <div class="min-w-0 grow basis-full @xs:basis-40">
@@ -31,11 +32,10 @@
       ) %>
 
       <% popover.with_custom_content do %>
-        <%= turbo_frame_tag "transaction-filters", src: filters_transactions_path(q: @q, locale: locale_from_param, **transaction_calendar_params), loading: :lazy do %>
-          <%= transaction_filter_hidden_fields(@q.except(:search, :active_accounts_only)) %>
-          <div class="flex items-center justify-center h-[50vh] md:h-80 w-full md:w-[540px] p-6">
-            <p class="text-sm text-secondary animate-pulse"><%= t("transactions.searches.menu.loading") %></p>
-          </div>
+        <%= turbo_frame_tag "transaction-filters", src: filters_transactions_path(q: @q, locale: locale_from_param, **transaction_calendar_params), loading: :lazy,
+              data: { action: "turbo:frame-load->DS--popover#focusFirstElement" } do %>
+          <%= transaction_filter_hidden_fields(@q.except(:search, :active_accounts_only, :budget_id)) %>
+          <%= render "transactions/searches/menu_loading" %>
         <% end %>
       <% end %>
     <% end %>

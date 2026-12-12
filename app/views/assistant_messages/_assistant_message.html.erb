@@ -26,7 +26,7 @@
           <p id="<%= dom_id(assistant_message, :status) %>" class="text-sm text-secondary animate-pulse"
              data-chat-target="pendingResponse"
              data-pending-response-updated-at="<%= assistant_message.updated_at&.iso8601(3) %>"
-             data-pending-response-timeout-url="<%= report_timeout_chat_message_path(assistant_message.chat, assistant_message) %>"><%= t("chats.thinking") %></p>
+             data-pending-response-timeout-url="<%= report_timeout_chat_message_path(assistant_message.chat, assistant_message) %>"><%= assistant_message.chat.pending_status(assistant_message) %></p>
         <% end %>
       </div>
     </div>

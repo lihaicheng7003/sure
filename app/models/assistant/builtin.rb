@@ -35,6 +35,7 @@ class Assistant::Builtin < Assistant::Base
       instructions: instructions,
       function_tool_caller: function_tool_caller(message, llm_provider),
       llm: llm_provider,
+      reply: assistant_message.gate_id,
       around_tool_round: ->(&work) {
         assistant_message.with_active_response(expected_calls: call_count) do
           chat.check_assistant_consent!
@@ -49,6 +50,13 @@ class Assistant::Builtin < Assistant::Base
 
     responder.on(:before_step) do
       assistant_message.with_active_response(expected_calls: call_count) { chat.check_assistant_consent! }
+    end
+
+    responder.on(:request) do |waited|
+      next unless assistant_message.pending?
+
+      assistant_message.waited!(waited)
+      chat.broadcast_pending_status(assistant_message, I18n.t("chats.thinking"))
     end
 
     responder.on(:output_text) do |text|
