@@ -1,0 +1,9 @@
+<%# locals: (transfer:, account:, side:, amount:) %>
+
+<dl class="flex items-center gap-2 justify-between">
+  <dt class="text-secondary"><%= t("transfers.show.#{side}_fee") %></dt>
+  <dd class="flex items-center gap-1">
+    <span class="font-medium text-money-negative privacy-sensitive"><%= format_money Money.new(-amount, account.currency) %></span>
+    <%= clear_fee_button(transfer, account, side) if @can_edit_fees %>
+  </dd>
+</dl>

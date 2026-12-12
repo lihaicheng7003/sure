@@ -4,7 +4,8 @@ class Entry::Removal::Review
   attr_reader :fees
 
   def self.for_form(transfer, user:)
-    return unless transfer && !transfer.fee_transactions.empty?
+    return unless transfer
+    return new(user:, fees: [], parts: [], pairs: [ transfer ]) if transfer.fee_transactions.empty?
 
     fees = Entry.where(entryable_type: "Transaction", entryable_id: transfer.fee_transactions.select(:id))
       .preload(:entryable, :account).to_a

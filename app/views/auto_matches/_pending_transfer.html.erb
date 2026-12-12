@@ -43,10 +43,8 @@
     <% end %>
   </td>
   <td class="py-3 px-2 text-sm text-right">
-    <% if transfer.needs_review? || transfer.notes.present? || transfer.fee_transactions.any? %>
-      <%= render DS::Link.new(text: t("transfers.show.review_required"), href: transfer_path(transfer), frame: "drawer") %>
-    <% elsif writable %>
-      <div class="flex items-center justify-end gap-2">
+    <div class="flex items-center justify-end gap-2">
+      <% if writable && transfer.pending? %>
         <%= render DS::Button.new(
           variant: :icon,
           icon: "check",
@@ -55,18 +53,22 @@
           data: { turbo: false },
           aria: { label: t("transactions.transfer_match.confirm_match") }
         ) %>
-
+      <% end %>
+      <% if transfer.needs_review? || transfer.notes.present? || transfer.fee_transactions.any? %>
+        <%= render DS::Link.new(text: t("transfers.show.review_required"), href: transfer_path(transfer), frame: "drawer") %>
+      <% elsif writable %>
         <%= render DS::Button.new(
           variant: :icon,
           icon: "x",
           href: transfer_path(transfer, transfer: { status: "rejected" }),
           method: :patch,
+          **removal_options(transfer, :reject),
           data: { turbo: false },
           aria: { label: t("transactions.transfer_match.reject_match") }
         ) %>
-      </div>
-    <% else %>
-      <span class="text-xs text-secondary"><%= t("account_sharings.show.permissions.read_only") %></span>
-    <% end %>
+      <% else %>
+        <span class="text-xs text-secondary"><%= t("account_sharings.show.permissions.read_only") %></span>
+      <% end %>
+    </div>
   </td>
 </tr>

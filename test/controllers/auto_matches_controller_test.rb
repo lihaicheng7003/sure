@@ -29,6 +29,59 @@ class AutoMatchesControllerTest < ActionDispatch::IntegrationTest
     assert_select "tr##{ActionView::RecordIdentifier.dom_id(outflow_entry.transaction.transfer)}", false
   end
 
+  %i[notes confirmed].each do |change|
+    test "a pending rejection form is stale after a change to #{change}" do
+      transfer = transfers(:one)
+      get auto_matches_url
+      row = css_select("tr##{ActionView::RecordIdentifier.dom_id(transfer)}").sole
+      form = row.css("form").find { |candidate| candidate["action"].include?("rejected") }
+      token = form.at_css("input[name=removal_token]")["value"]
+      change == :notes ? transfer.update!(notes: "Keep") : transfer.confirm!
+
+      assert_no_difference "RejectedTransfer.count" do
+        patch form["action"], params: { removal_token: token }
+      end
+      assert_equal I18n.t("ledger_removal.stale"), flash[:alert]
+      assert Transfer.exists?(transfer.id)
+    end
+  end
+
+  test "an old unsigned rejection cannot remove a confirmed match or a new note" do
+    transfer = transfers(:one)
+    transfer.update!(notes: "Keep")
+    assert_no_difference "RejectedTransfer.count" do
+      patch transfer_path(transfer), params: { transfer: { status: "rejected" } }
+      assert_equal I18n.t("ledger_removal.stale"), flash[:alert]
+      assert_equal "Keep", transfer.reload.notes
+
+      transfer.update!(notes: nil)
+      transfer.confirm!
+      patch transfer_path(transfer), params: { transfer: { status: "rejected" } }
+      assert_equal I18n.t("ledger_removal.stale"), flash[:alert]
+      assert transfer.reload.confirmed?
+    end
+  end
+
+  %i[notes fee].each do |detail|
+    test "single confirmation keeps the pending match's #{detail} and rejection requires review" do
+      transfer = transfers(:one)
+      if detail == :notes
+        transfer.update!(notes: "Keep")
+      else
+        transfer.fee_transactions << create_transaction(amount: 3).transaction
+      end
+      get auto_matches_url
+      row = css_select("tr##{ActionView::RecordIdentifier.dom_id(transfer)}").sole
+      assert row.at_css("a[href='#{transfer_path(transfer)}']")
+      form = row.css("form").sole
+      assert_includes form["action"], "confirmed"
+      patch form["action"]
+      assert transfer.reload.confirmed?
+      assert_equal "Keep", transfer.notes if detail == :notes
+      assert_equal 3, transfer.fee_transactions.sole.entry.amount if detail == :fee
+    end
+  end
+
   test "index shows the year of a past-year match and how far apart its legs are" do
     outflow_entry = create_transaction(date: 2.years.ago.to_date, account: accounts(:depository), amount: 500)
     inflow_entry = create_transaction(date: outflow_entry.date + 3.days, account: accounts(:credit_card), amount: -500)

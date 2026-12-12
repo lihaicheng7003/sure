@@ -34,6 +34,38 @@ class LedgerRemovalsSystemTest < ApplicationSystemTestCase
     assert Entry.exists?(@pair.inflow_transaction.entry.id)
   end
 
+  test "a reviewed fee can be removed without unlinking the payment" do
+    sign_in users(:family_admin)
+    visit transactions_url
+    find("##{dom_id(@debit)} a[data-clickable-row-target=link][href='#{transfer_path(@pair)}']").click
+    within "#drawer" do
+      find("form:has(input[name=destination_fee_token]) button[type=submit]").click
+    end
+    assert_selector "#confirm-dialog", text: "3.00"
+    find("#confirm-dialog button[value=confirm]").click
+    assert_no_selector "#drawer form:has(input[name=destination_fee_token])"
+    assert_not Entry.exists?(@fee.id)
+    assert @pair.reload.confirmed?
+    assert Entry.exists?(@debit.id)
+    assert Entry.exists?(@pair.inflow_transaction.entry.id)
+  end
+
+  test "an old suggestion cannot reject a noted transfer and a fresh row can still confirm it" do
+    sign_in users(:family_admin)
+    suggestion = transfers(:one)
+    visit auto_matches_url
+    row = "tr##{dom_id(suggestion)}"
+    reject = find("#{row} form[action*='rejected'] button")
+    suggestion.update!(notes: "Keep this note")
+    reject.click
+    assert_text I18n.t("ledger_removal.stale")
+    assert_no_selector "#{row} form[action*='rejected']"
+    find("#{row} form[action*='confirmed'] button").click
+    assert_no_selector row
+    assert suggestion.reload.confirmed?
+    assert_equal "Keep this note", suggestion.notes
+  end
+
   private
     def open_delete_dialog(path)
       find("##{dom_id(@debit)} a[data-clickable-row-target=link][href='#{path}']").click

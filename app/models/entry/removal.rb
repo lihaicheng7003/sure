@@ -160,7 +160,10 @@ class Entry::Removal
   end
 
   def verify_form!(token, action, target)
-    review.verify!(token, action, target) if fees.any? || token.present?
+    # Older unsigned suggestion buttons may only reject an unchanged, plain
+    # pending match. Explicit unlinking is a separate action.
+    needs_review = fees.any? || pairs.any? { |pair| pair.notes.present? || (action == :reject && !pair.pending?) }
+    review.verify!(token, action, target) if needs_review || token.present?
   end
 
   def destroy_entries!(schedule: true)
@@ -177,12 +180,13 @@ class Entry::Removal
     refresh.after_commit
   end
 
-  def edit_fee!(entry, amount)
+  def edit_fee!(entry, amount, token:)
     raise Forbidden unless @rows.writable.include?(entry.account_id)
     raise Conflict if entry.split_child? || @rows.matches[entry.entryable_id].any?
     if amount.zero?
       plan = self.class.new(user, @rows, [ entry ], [], refresh:)
       plan.validate!
+      review.verify!(token, :clear_fee, entry)
       plan.destroy_entries!(schedule: false)
     else
       raise Conflict if @rows.parts.key?(entry.id)

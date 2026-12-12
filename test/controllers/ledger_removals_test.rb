@@ -107,6 +107,28 @@ class LedgerRemovalsTest < ActionDispatch::IntegrationTest
     assert_equal 3, @fee.reload.amount
   end
 
+  test "an approval for a vanished fee cannot change the rest of the transfer" do
+    token = clear_fee_token(:destination)
+    @fee.destroy!
+    patch transfer_url(@transfer), params: {
+      transfer: { destination_fee_amount: "0", notes: "Discard" }, destination_fee_token: token
+    }
+
+    assert_equal I18n.t("ledger_removal.stale"), flash[:alert]
+    assert_nil @transfer.reload.notes
+    assert Entry.exists?(@credit.id)
+  end
+
+  test "expired approval cannot clear a fee even if its amount is unchanged" do
+    token = clear_fee_token(:destination)
+    travel 31.minutes do
+      patch transfer_url(@transfer), params: { transfer: { destination_fee_amount: "0" }, destination_fee_token: token }
+      assert_equal I18n.t("ledger_removal.stale"), flash[:alert]
+      assert_equal 3, @fee.reload.amount
+      assert @transfer.reload.confirmed?
+    end
+  end
+
   test "a protected transfer on a selected fee survives selection of its own counterpart too" do
     nested = link_split_part_to_loan(@fee)
     bulk_delete(@debit, @fee, nested.inflow_transaction.entry)
@@ -124,9 +146,31 @@ class LedgerRemovalsTest < ActionDispatch::IntegrationTest
     assert_equal @fee.child_entries.sum(:amount), @fee.reload.amount
     patch transaction_url(@fee), params: { entry: { notes: "Keep" } }
     assert_equal "Keep", @fee.reload.notes
-    patch transfer_url(@transfer), params: { transfer: { destination_fee_amount: "0" } }
+    token = clear_fee_token(:destination)
+    patch transfer_url(@transfer), params: { transfer: { destination_fee_amount: "0" }, destination_fee_token: token }
     assert_not Entry.exists?(@fee.id)
     assert Transfer.exists?(@transfer.id)
+  end
+
+  test "only current approval for the selected fee can clear it" do
+    patch transfer_url(@transfer), params: { transfer: { source_fee_amount: "4" } }
+    old = clear_fee_token(:destination)
+    @fee.update!(amount: 19)
+    [ nil, old, clear_fee_token(:source), form_token(transfer_url(@transfer)) ].each do |token|
+      patch transfer_url(@transfer), params: {
+        transfer: { destination_fee_amount: "0", amount: "120", notes: "Discard" }, destination_fee_token: token
+      }
+      assert_equal I18n.t("ledger_removal.stale"), flash[:alert]
+      assert_equal 19, @fee.reload.amount
+      assert_equal 100, @debit.reload.amount
+      assert_nil @transfer.reload.notes
+    end
+
+    token = clear_fee_token(:destination)
+    patch transfer_url(@transfer), params: { transfer: { destination_fee_amount: "0" }, destination_fee_token: token }
+    assert_not Entry.exists?(@fee.id)
+    assert_equal 4, @transfer.reload.derived_source_fee_amount
+    assert @transfer.confirmed?
   end
 
   test "bulk deletion skips an unselected fee group but still removes an ordinary transaction and valuation" do
@@ -183,6 +227,12 @@ class LedgerRemovalsTest < ActionDispatch::IntegrationTest
   end
 
   private
+    def clear_fee_token(side)
+      get transfer_url(@transfer)
+      assert_response :success
+      css_select("input[name=#{side}_fee_token]").sole["value"]
+    end
+
     def assert_no_rejection
       assert_not RejectedTransfer.exists?(outflow_transaction_id: @debit.entryable_id, inflow_transaction_id: @credit.entryable_id)
     end

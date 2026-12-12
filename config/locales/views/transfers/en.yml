@@ -28,6 +28,8 @@ en:
     new:
       title: New transfer
     show:
+      clear_fee: Remove fee from %{account}
+      clear_fee_confirm: This deletes the %{amount} fee and any split items. Both transactions stay paired.
       review_required: Review transfer
       provider_review: The bank corrected a transaction and the two sides no longer matched. Check their amounts and posting dates. You can confirm the transfer once they match again.
       review_entry: "View transaction in %{account}"

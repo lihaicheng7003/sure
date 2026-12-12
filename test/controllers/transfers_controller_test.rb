@@ -609,7 +609,9 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     transfer = Transfer.find_by!(inflow_transaction_id: legs["EUR"].entryable_id)
     transfer.update!(notes: "Moved my savings")
 
-    delete transfer_url(transfer)
+    token = Entry::Removal::Review.for_form(transfer, user: users(:family_admin)).token(:unlink, transfer)
+    delete transfer_url(transfer), params: { removal_token: token }
+    assert_not Transfer.exists?(transfer.id)
 
     assert_no_difference -> { Transfer.count } do
       wise_item.link_jar_transfers!
@@ -1107,19 +1109,22 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
 
   test "rejecting a confirmed transfer reloads the page, whose totals it moves" do
     transfer = cross_owner_transfer(outflow_account: accounts(:depository), inflow_account: member_loan, status: "confirmed")
+    token = Entry::Removal::Review.for_form(transfer, user: users(:family_admin)).token(:reject, transfer)
 
-    patch transfer_url(transfer), params: { transfer: { status: "rejected" } }, as: :turbo_stream,
+    patch transfer_url(transfer), params: { transfer: { status: "rejected" }, removal_token: token }, as: :turbo_stream,
       headers: { "Referer" => transactions_url }
 
+    assert_not Transfer.exists?(transfer.id)
     assert_select "turbo-stream[action=redirect][target=?]", transactions_url
   end
 
   test "can reject a match when only the outflow account is accessible" do
     # Confirmed, so the legs carry transfer kinds that rejecting must reset
     transfer = cross_owner_transfer(outflow_account: accounts(:depository), inflow_account: member_loan, status: "confirmed")
+    token = Entry::Removal::Review.for_form(transfer, user: users(:family_admin)).token(:reject, transfer)
 
     assert_difference -> { Transfer.count } => -1, -> { RejectedTransfer.count } => 1 do
-      patch transfer_url(transfer), params: { transfer: { status: "rejected" } }
+      patch transfer_url(transfer), params: { transfer: { status: "rejected" }, removal_token: token }
     end
 
     assert_redirected_to transactions_url
@@ -1247,6 +1252,7 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
   test "show leaves out the name of a side whose account the user cannot see" do
     transfer = cross_owner_transfer(outflow_account: member_loan, inflow_account: accounts(:depository))
     transfer.outflow_transaction.entry.update!(name: "Private loan payment")
+    transfer.outflow_transaction.tags << tags(:one)
     transfer.inflow_transaction.entry.update!(name: "Money in")
 
     get transfer_url(transfer)
@@ -1256,6 +1262,25 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     assert_select "dd", text: "Money in"
     assert_select "dd", text: "Private loan payment", count: 0
     assert_no_match "Private loan payment", response.body
+    assert_select "[data-tag-id][aria-selected=true]", count: 0
+    assert_select "form[action=?] [name='transfer[category_id]']", transfer_path(transfer), count: 0
+  end
+
+  test "a historical pairing on a split parent allows notes but rejects financial changes" do
+    parent = create_transaction(account: accounts(:depository), amount: 100)
+    parent.split!([ { name: "A", amount: 40 }, { name: "B", amount: 60 } ])
+    credit = create_transaction(account: accounts(:credit_card), amount: -100)
+    pair = Transfer.new(outflow_transaction: parent.transaction, inflow_transaction: credit.transaction, status: :confirmed, amount: 100)
+    pair.save!(validate: false)
+    patch transfer_url(pair), params: { transfer: { notes: "Keep" } }
+    patch transfer_url(pair), params: { transfer: { amount: 200, notes: "Discard", destination_fee_amount: 5 } }
+
+    assert_equal I18n.t("ledger_removal.conflict"), flash[:alert]
+    assert_equal "Keep", pair.reload.notes
+    assert_equal 100, parent.reload.amount
+    assert_equal parent.child_entries.sum(:amount), parent.amount
+    assert_equal(-100, credit.reload.amount)
+    assert_empty pair.fee_transactions
   end
 
   test "show offers the investment contribution switch only for transfers into an investment account" do

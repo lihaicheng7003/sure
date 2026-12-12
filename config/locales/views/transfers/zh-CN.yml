@@ -28,6 +28,8 @@ zh-CN:
     new:
       title: 新建转账
     show:
+      clear_fee: 删除「%{account}」的手续费
+      clear_fee_confirm: 将删除 %{amount} 的手续费及其拆分明细，保留两笔流水和转账配对。
       review_required: 转账待复核
       provider_review: 银行更正了流水，原转账配对已退回待复核。请核对两侧的金额和入账日期，重新符合配对条件后可确认转账。
       review_entry: "查看%{account}的流水"

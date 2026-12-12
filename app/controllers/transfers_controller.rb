@@ -31,6 +31,8 @@ class TransfersController < ApplicationController
     @readable_account_ids = Account.accessible_by(Current.user).where(id: endpoint_ids).distinct.pluck(:id)
     writable_endpoint_count = Account.writable_by(Current.user).where(id: endpoint_ids).distinct.count
     both_endpoints_writable = endpoint_ids.size == 2 && writable_endpoint_count == 2
+    @can_edit_fees = both_endpoints_writable
+    @can_view_outflow = @readable_account_ids.include?(@transfer.from_account.id)
     @can_confirm_review = both_endpoints_writable && @transfer.needs_review? && @transfer.ready_to_confirm?
     @can_mark_as_recurring_transfer = !Current.family.recurring_transactions_disabled? && both_endpoints_writable
     @can_switch_investment_contribution = both_endpoints_writable && @transfer.investment_contribution_switchable?
@@ -117,6 +119,8 @@ class TransfersController < ApplicationController
       flash[:alert] = t("ledger_removal.balance_pending") if refresh.failed?
     rescue Entry::Removal::Forbidden
       return redirect_after_unsaved_update(t("accounts.not_authorized"))
+    rescue Entry::Removal::Stale
+      return redirect_after_unsaved_update(t("ledger_removal.stale"))
     rescue Entry::Removal::Conflict, Entry::SplitPartTransferredError
       return redirect_after_unsaved_update(t("ledger_removal.conflict"))
     rescue Transfer::Removed
@@ -130,9 +134,10 @@ class TransfersController < ApplicationController
     respond_to do |format|
       format.html { redirect_back_or_to transactions_url, notice: t(".success") }
       format.turbo_stream do
-        # The switch moves the amount in or out of the page's expense totals,
-        # which the row replacements in update.turbo_stream would leave stale.
-        if transfer_update_params.key?(:investment_contribution) || @transfer.saved_change_to_status?(from: "needs_review")
+        # Fee edits and contribution changes also affect rows or totals
+        # outside the two legs replaced by update.turbo_stream.
+        if transfer_update_params.key?(:investment_contribution) || @transfer.saved_change_to_status?(from: "needs_review") ||
+            transfer_update_params.key?(:source_fee_amount) || transfer_update_params.key?(:destination_fee_amount)
           stream_redirect_to(request.referer.presence || transactions_url)
         end
       end
@@ -428,18 +433,16 @@ class TransfersController < ApplicationController
 
     def update_transfer_fees_and_amount(plan)
       new_amount = transfer_update_params[:amount]
-      new_source_fee = fee_amount(:source_fee_amount)
-      new_destination_fee = fee_amount(:destination_fee_amount)
-
-      current_source_fee = @transfer.derived_source_fee_amount
-      current_destination_fee = @transfer.derived_destination_fee_amount
-      source_fee_changed = new_source_fee.present? && new_source_fee != current_source_fee
-      dest_fee_changed = new_destination_fee.present? && new_destination_fee != current_destination_fee
+      new_source_fee = changed_fee_amount(:source) { @transfer.derived_source_fee_amount }
+      new_destination_fee = changed_fee_amount(:destination) { @transfer.derived_destination_fee_amount }
       # A split part's amount belongs to the split: changing it here would make
       # the parts stop adding up to the parent.
       amount_changed = new_amount.present? && new_amount.to_d != @transfer.amount.to_d && !split_part_leg?
+      if amount_changed && [ @transfer.outflow_transaction, @transfer.inflow_transaction ].any? { |leg| leg.entry.split_parent? }
+        raise Entry::Removal::Conflict
+      end
 
-      return unless amount_changed || source_fee_changed || dest_fee_changed
+      return unless amount_changed || new_source_fee || new_destination_fee
 
       @transfer.amount = new_amount.to_d if amount_changed
 
@@ -457,17 +460,19 @@ class TransfersController < ApplicationController
         plan.refresh.add(inflow_entry.account)
       end
 
-      if source_fee_changed
+      if new_source_fee
         update_fee_transaction(plan,
           account: @transfer.from_account,
+          token: params[:source_fee_token],
           new_fee: new_source_fee,
           name: "Transfer fee — #{@transfer.name}"
         )
       end
 
-      if dest_fee_changed
+      if new_destination_fee
         update_fee_transaction(plan,
           account: @transfer.to_account,
+          token: params[:destination_fee_token],
           new_fee: new_destination_fee,
           name: "Transfer fee — #{@transfer.name}"
         )
@@ -480,22 +485,26 @@ class TransfersController < ApplicationController
       [ @transfer.outflow_transaction, @transfer.inflow_transaction ].any? { |transaction| transaction.entry.split_child? }
     end
 
-    def fee_amount(key)
-      value = transfer_update_params[key]
+    def changed_fee_amount(side)
+      value = transfer_update_params["#{side}_fee_amount"]
       return if value.blank?
 
       # A malformed number must not become a destructive zero via to_d.
       amount = BigDecimal(value.to_s, exception: false)
       raise Entry::Removal::Conflict unless amount&.finite? && !amount.negative?
-      amount
+      return amount if amount != yield
+
+      # A signed clear refers to a specific fee, even if it has disappeared.
+      raise Entry::Removal::Stale if amount.zero? && params["#{side}_fee_token"].present?
+      nil
     end
 
-    def update_fee_transaction(plan, account:, new_fee:, name:)
+    def update_fee_transaction(plan, account:, new_fee:, name:, token:)
       existing = plan.fees.select { |fee| fee.account_id == account.id }
       raise Entry::Removal::Conflict if existing.many?
 
       if existing.any?
-        plan.edit_fee!(existing.first, new_fee)
+        plan.edit_fee!(existing.first, new_fee, token:)
       elsif new_fee.positive?
         fee_category = account.family.categories.find_or_create_by!(name: I18n.t("models.category.defaults.fees"))
         fee_tx = Transaction.new(
