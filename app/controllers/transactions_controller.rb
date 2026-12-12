@@ -13,6 +13,7 @@ class TransactionsController < ApplicationController
 
   def show
     super
+    @can_merge_pending = can_edit_entry? && @entry.transaction.mergeable_pending?
     assign_mark_recurring_state
   end
 
@@ -320,7 +321,7 @@ class TransactionsController < ApplicationController
 
     return unless require_account_permission!(transaction.entry.account)
 
-    if transaction.merge_with_duplicate!
+    if transaction.merge_with_duplicate!(user: Current.user)
       flash[:notice] = t("transactions.merge_duplicate.success")
     else
       flash[:alert] = t("transactions.merge_duplicate.failure")

@@ -11,6 +11,7 @@ zh-CN:
     new:
       title: 与已发布交易合并
       warning_title: 手动重复项合并
+      protected_entry: 这笔交易涉及转账、手续费或拆分。你可以查看候选交易，但无法直接合并。
       warning_description: 用于将待处理交易与其已发布版本手动合并。这将删除待处理交易，并仅保留已发布交易。
       pending_transaction: 待处理交易
       select_posted: 选择要合并的已发布交易

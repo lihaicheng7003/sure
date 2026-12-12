@@ -55,13 +55,13 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "destroys the pending entry on successful merge" do
     pending_id = @pending_entry.id
     assert_difference "Entry.count", -1 do
-      @pending_entry.transaction.merge_with_duplicate!
+      @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     end
     assert_nil Entry.find_by(id: pending_id)
   end
 
   test "records merged_from_external_id on the surviving posted transaction" do
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     posted_tx = @posted_entry.transaction.reload
     assert_equal "enable_banking_PDNG123", posted_tx.extra.dig("manual_merge", 0, "merged_from_external_id")
@@ -69,7 +69,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
 
   test "records merged_from_entry_id and source in manual_merge metadata" do
     pending_id = @pending_entry.id
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     merge_meta = @posted_entry.transaction.reload.extra["manual_merge"].first
     assert_equal pending_id, merge_meta["merged_from_entry_id"]
@@ -88,7 +88,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
       }
     )
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     records = @posted_entry.transaction.reload.extra["manual_merge"]
     assert_equal 2, records.size
@@ -108,7 +108,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
       }
     )
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     records = @posted_entry.transaction.reload.extra["manual_merge"]
     assert_kind_of Array, records
@@ -122,7 +122,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     pending_date = @pending_entry.date
     refute_equal original_posted_date, pending_date
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal pending_date, @posted_entry.reload.date
   end
@@ -130,7 +130,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "inherits category from pending entry onto posted entry" do
     assert_nil @posted_entry.transaction.category_id
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal @category_a.id, @posted_entry.transaction.reload.category_id
   end
@@ -138,13 +138,13 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "overwrites existing category on posted entry with pending category" do
     @posted_entry.transaction.update!(category: @category_b)
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal @category_a.id, @posted_entry.transaction.reload.category_id
   end
 
   test "does not inherit name from pending — booked name is canonical" do
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "STARBUCKS CORP", @posted_entry.reload.name
   end
@@ -152,37 +152,66 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "marks the posted entry as user_modified to prevent future sync overwrites" do
     refute @posted_entry.user_modified?
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert @posted_entry.reload.user_modified?
   end
 
   test "returns true on success" do
-    result = @pending_entry.transaction.merge_with_duplicate!
+    result = @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     assert_equal true, result
   end
 
   test "returns false when no potential duplicate is set" do
     @pending_entry.transaction.update!(extra: {})
-    result = @pending_entry.transaction.merge_with_duplicate!
+    result = @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     assert_equal false, result
   end
 
   test "returns false when the suggested posted entry no longer exists" do
     @posted_entry.destroy!
-    result = @pending_entry.transaction.merge_with_duplicate!
+    result = @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     assert_equal false, result
   end
 
   test "returns false and does not destroy pending entry when posted entry is on a different account" do
     other_account = accounts(:credit_card)
     @posted_entry.update!(account: other_account)
+    assert_nil @pending_entry.transaction.potential_duplicate_entry
 
     result = nil
     assert_no_difference "Entry.count" do
-      result = @pending_entry.transaction.merge_with_duplicate!
+      result = @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     end
     assert_equal false, result
+  end
+
+  test "a dismissed suggestion is rechecked even when the pending object predates the dismissal" do
+    stale = @pending_entry.transaction
+    Transaction.find(stale.id).dismiss_duplicate_suggestion!
+
+    assert_not stale.merge_with_duplicate!(user: @account.owner)
+    assert Entry.exists?(@pending_entry.id)
+    assert_not @posted_entry.reload.protected_from_sync?
+  end
+
+  test "a pending fee cannot be merged away even by its owner" do
+    pair = transfers(:one)
+    pair.fee_transactions << @pending_entry.transaction
+
+    assert_not @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
+    assert_equal @pending_entry.id, pair.reload.fee_transactions.sole.entry.id
+  end
+
+  test "neither a split parent nor a part can be merged away when marked pending" do
+    parts = @pending_entry.split!([ { name: "A", amount: 4 }, { name: "B", amount: 6 } ])
+    parts.first.transaction.update!(extra: @pending_entry.transaction.extra)
+    [ @pending_entry, parts.first ].each do |entry|
+      assert_not entry.transaction.merge_with_duplicate!(user: @account.owner)
+    end
+
+    assert_equal [ 4, 6 ], @pending_entry.reload.child_entries.order(:amount).pluck(:amount)
+    assert_not @posted_entry.reload.protected_from_sync?
   end
 
   test "does not update date or category when posted entry is already user_modified" do
@@ -192,7 +221,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     original_category = @posted_entry.transaction.reload.category_id
     @posted_entry.mark_user_modified!
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal original_date,     @posted_entry.reload.date
     assert_equal original_category, @posted_entry.transaction.reload.category_id
@@ -201,7 +230,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "still records merge metadata even when posted entry is already user_modified" do
     @posted_entry.mark_user_modified!
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "enable_banking_PDNG123",
                  @posted_entry.transaction.reload.extra.dig("manual_merge", 0, "merged_from_external_id")
@@ -212,7 +241,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
 
     result = nil
     assert_no_difference "Entry.count" do
-      result = @pending_entry.transaction.merge_with_duplicate!
+      result = @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     end
     assert_equal true, result
   end
@@ -220,7 +249,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "skips storing merge metadata when pending entry has no external_id" do
     @pending_entry.update!(external_id: nil)
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     merge_meta = @posted_entry.transaction.reload.extra&.dig("manual_merge")
     assert_nil merge_meta
@@ -229,15 +258,12 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   # --- C-1: concurrent deletion of posted entry ---
 
   test "returns false when posted entry is deleted between check and lock" do
-    # Simulate the race: posted_entry exists at find_by time but is gone at lock! time.
-    # Use a stub rather than dup so id and account_id are real values — dup gives id: nil.
-    ghost = stub(account_id: @posted_entry.account_id, id: @posted_entry.id)
-    ghost.stubs(:lock!).raises(ActiveRecord::RecordNotFound)
-    @pending_entry.transaction.stubs(:potential_duplicate_entry).returns(ghost)
+    @pending_entry.transaction.stubs(:potential_duplicate_entry).returns(@posted_entry)
+    Entry.find(@posted_entry.id).destroy!
 
     result = nil
     assert_no_difference "Entry.count" do
-      result = @pending_entry.transaction.merge_with_duplicate!
+      result = @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     end
     assert_equal false, result
   end
@@ -246,7 +272,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
 
   test "destroys the pending Transaction record on successful merge" do
     assert_difference "Transaction.count", -1 do
-      @pending_entry.transaction.merge_with_duplicate!
+      @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
     end
   end
 
@@ -269,7 +295,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
 
   test "merge_with_duplicate! returns false when suggestion has been dismissed" do
     @pending_entry.transaction.dismiss_duplicate_suggestion!
-    assert_equal false, @pending_entry.transaction.reload.merge_with_duplicate!
+    assert_equal false, @pending_entry.transaction.reload.merge_with_duplicate!(user: @account.owner)
   end
 
   # --- clear_duplicate_suggestion! ---
@@ -313,7 +339,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     blob = pending_tx.attachments.first.blob
 
     perform_enqueued_jobs do
-      assert pending_tx.merge_with_duplicate!
+      assert pending_tx.merge_with_duplicate!(user: @account.owner)
     end
 
     posted_tx = @posted_entry.transaction.reload
@@ -328,7 +354,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @pending_entry.transaction.tags << [ shared, reimbursable ]
     @posted_entry.transaction.tags << shared
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal %w[Reimbursable Shared], @posted_entry.transaction.reload.tags.map(&:name).sort
   end
@@ -336,7 +362,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
   test "keeps the pending entry's notes on the posted entry" do
     @pending_entry.update!(notes: "Lunch with client")
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "Lunch with client", @posted_entry.reload.notes
   end
@@ -345,7 +371,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @pending_entry.update!(notes: "Lunch with client")
     @posted_entry.update!(notes: "Booked")
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "Booked\n\nLunch with client", @posted_entry.reload.notes
   end
@@ -354,7 +380,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @pending_entry.update!(notes: "Order 123")
     @posted_entry.update!(notes: "Order 1234")
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "Order 1234\n\nOrder 123", @posted_entry.reload.notes
   end
@@ -363,7 +389,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @pending_entry.update!(notes: "Lunch with client")
     @posted_entry.update!(notes: "Booked\n\nLunch with client")
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "Booked\n\nLunch with client", @posted_entry.reload.notes
   end
@@ -372,7 +398,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @pending_entry.update!(notes: "Lunch with client\n\nPaid by card")
     @posted_entry.update!(notes: "Lunch with client\n\nPaid by card")
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "Lunch with client\n\nPaid by card", @posted_entry.reload.notes
   end
@@ -381,7 +407,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @pending_entry.update!(notes: "Lunch with client\n\nPaid by card")
     @posted_entry.update!(notes: "Booked\n\nLunch with client\n\nPaid by card")
 
-    @pending_entry.transaction.merge_with_duplicate!
+    @pending_entry.transaction.merge_with_duplicate!(user: @account.owner)
 
     assert_equal "Booked\n\nLunch with client\n\nPaid by card", @posted_entry.reload.notes
   end
@@ -393,7 +419,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     pending_tx.attachments.attach(blob)
     posted_tx.attachments.attach(blob)
 
-    assert pending_tx.merge_with_duplicate!
+    assert pending_tx.merge_with_duplicate!(user: @account.owner)
 
     assert_equal [ blob.id ], posted_tx.reload.attachments.map(&:blob_id)
   end
@@ -404,7 +430,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     6.times { |i| posted_tx.attachments.attach(io: StringIO.new("posted #{i}"), filename: "posted#{i}.pdf", content_type: "application/pdf") }
     5.times { |i| pending_tx.attachments.attach(io: StringIO.new("pending #{i}"), filename: "pending#{i}.pdf", content_type: "application/pdf") }
 
-    assert_not pending_tx.merge_with_duplicate!
+    assert_not pending_tx.merge_with_duplicate!(user: @account.owner)
 
     assert Entry.exists?(@pending_entry.id), "the pending entry and its attachments must be kept"
     assert_equal 5, pending_tx.reload.attachments.count
@@ -421,7 +447,7 @@ class Transaction::MergeWithDuplicateTest < ActiveSupport::TestCase
     @posted_entry.mark_user_modified!
 
     perform_enqueued_jobs do
-      assert pending_tx.merge_with_duplicate!
+      assert pending_tx.merge_with_duplicate!(user: @account.owner)
     end
 
     posted_tx = @posted_entry.transaction.reload

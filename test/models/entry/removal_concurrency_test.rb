@@ -57,6 +57,20 @@ class Entry::RemovalConcurrencyTest < ActiveSupport::TestCase
     assert_not RejectedTransfer.exists?(outflow_transaction_id: pair.outflow_transaction_id)
   end
 
+  test "a duplicate merge rechecks write access after waiting for the posted transaction" do
+    member = create_user
+    share = @bank.account_shares.create!(user: member, permission: "full_control")
+    pending = create_entry
+    pending.transaction.update!(extra: { "simplefin" => { "pending" => true } })
+    posted = create_entry
+    merge = -> { Transaction.find(pending.entryable_id).merge_with_duplicate!(user: member, posted_entry: posted) }
+
+    assert_equal false, while_waiting(lock: posted.transaction, worker: merge) { share.update!(permission: "read_only") }
+    assert Entry.exists?(pending.id)
+    assert_not posted.reload.protected_from_sync?
+    assert_empty @bank.syncs
+  end
+
   test "a deletion waiting on fee edits sees the new amount before approving" do
     pair = transfer_with_fee
     fee = pair.fee_transactions.sole.entry

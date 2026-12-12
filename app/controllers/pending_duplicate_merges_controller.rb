@@ -1,7 +1,9 @@
 class PendingDuplicateMergesController < ApplicationController
   before_action :set_transaction
+  before_action :require_merge_permission!
 
   def new
+    @can_merge_pending = @transaction.mergeable_pending?
     @limit = 10
     # Ensure offset is non-negative to prevent abuse
     @offset = [ (params[:offset] || 0).to_i, 0 ].max
@@ -17,8 +19,6 @@ class PendingDuplicateMergesController < ApplicationController
   end
 
   def create
-    return unless require_account_permission!(@transaction.entry.account, :annotate, redirect_path: transactions_path)
-
     # Manually merge the pending transaction with the selected posted transaction
     unless merge_params[:posted_entry_id].present?
       redirect_back_or_to transactions_path, alert: t(".no_posted_selected")
@@ -33,21 +33,7 @@ class PendingDuplicateMergesController < ApplicationController
       return
     end
 
-    # Store the merge suggestion and immediately execute it
-    @transaction.update!(
-      extra: (@transaction.extra || {}).merge(
-        "potential_posted_match" => {
-          "entry_id" => posted_entry.id,
-          "reason" => "manual_match",
-          "posted_amount" => posted_entry.amount.to_s,
-          "confidence" => "high",  # Manual matches are high confidence
-          "detected_at" => Date.current.to_s
-        }
-      )
-    )
-
-    # Immediately merge
-    if @transaction.merge_with_duplicate!
+    if @transaction.merge_with_duplicate!(user: Current.user, posted_entry: posted_entry)
       redirect_back_or_to transactions_path, notice: t(".merge_success")
     else
       redirect_back_or_to transactions_path, alert: t(".merge_failed")
@@ -59,6 +45,10 @@ class PendingDuplicateMergesController < ApplicationController
   end
 
   private
+    def require_merge_permission!
+      require_account_permission!(@transaction.entry.account, redirect_path: transactions_path)
+    end
+
     def set_transaction
       entry = Current.accessible_entries.find(params[:transaction_id])
       @transaction = entry.entryable

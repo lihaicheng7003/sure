@@ -18,6 +18,29 @@ class Entry::Removal
       end
     end
 
+    # A duplicate merge may only remove the pending entry itself. Lock both
+    # transactions before moving any user data or inheriting the posting date.
+    def merge_duplicate(pending, posted, user:)
+      locked do
+        next false unless pending.account.family_id == user.family_id
+
+        selected = user.family.entries.where(id: [ pending.id, posted.id ]).index_by(&:id)
+        next true unless selected.key?(pending.id) # A concurrent merge already removed it.
+        next false unless selected.size == 2 && selected.values.all?(&:transaction?)
+
+        rows = Locks.new(user, roots: selected.values).lock!
+        source, target = rows.roots.index_by(&:id).values_at(pending.id, posted.id)
+        next false unless source.entryable_id == pending.entryable_id && target.entryable_id == posted.entryable_id
+        next false unless source.account_id == target.account_id && source.currency == target.currency
+        next false unless rows.writable.include?(source.account_id)
+        next false unless source.transaction.mergeable_pending? && !target.transaction.pending?
+
+        yield source, target
+      end
+    rescue Conflict
+      false
+    end
+
     # with_edit_lock also reloads the caller's instance, including its legs.
     def for_transfer(transfer, user:, both: false, editing: false, refresh: Entry::BalanceRefresh.new)
       locked do

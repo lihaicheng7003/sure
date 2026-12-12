@@ -649,7 +649,7 @@ class Transaction < ApplicationRecord
 
   def potential_duplicate_entry
     return nil unless has_potential_duplicate?
-    Entry.find_by(id: potential_posted_match_data["entry_id"])
+    entry.account.entries.find_by(id: potential_posted_match_data["entry_id"], entryable_type: "Transaction")
   end
 
   def potential_duplicate_reason
@@ -672,127 +672,30 @@ class Transaction < ApplicationRecord
     potential_posted_match_data&.dig("dismissed") == true
   end
 
-  # Merge this pending transaction with its suggested posted match.
-  # The pending entry is destroyed; the posted entry survives with attributes inherited from both sides.
-  # Attribute inheritance: Date + Category from pending, Name + Merchant from posted (booked).
-  def merge_with_duplicate!
-    return false unless pending?
-    return false unless has_potential_duplicate?
+  def mergeable_pending?
+    pending? && !transfer_id? && !entry.split_child? && !entry.split_parent? && !paired_for_transfer?
+  end
 
-    posted_entry = potential_duplicate_entry
-    return false unless posted_entry
+  # A manual selection is scoped by the controller. A suggested match must
+  # still point to the same posted entry after both transactions are locked.
+  def merge_with_duplicate!(user:, posted_entry: nil)
+    return false unless user && pending?
 
-    pending_entry = entry
+    manual = posted_entry.present?
+    posted_entry ||= potential_duplicate_entry
+    return false unless posted_entry && posted_entry.account_id == entry.account_id
 
-    # Guard: cross-account merges are never valid
-    if posted_entry.account_id != pending_entry.account_id
-      Rails.logger.warn("merge_with_duplicate! rejected: posted_entry #{posted_entry.id} belongs to different account than pending entry #{pending_entry.id}")
-      return false
+    Entry::Removal.merge_duplicate(entry, posted_entry, user:) do |source, target|
+      pending = source.transaction
+      next false unless manual || (pending.has_potential_duplicate? && pending.extra.dig("potential_posted_match", "entry_id") == target.id)
+      next false if attachment_count_after_merge(from: pending, to: target.transaction) > MAX_ATTACHMENTS_PER_TRANSACTION
+
+      merge_duplicate_entries!(source, target)
+      refresh = Entry::BalanceRefresh.new
+      refresh.add(target.account)
+      refresh.after_commit
+      true
     end
-
-    pending_entry_id = pending_entry.id
-    merge_succeeded = false
-
-    ApplicationRecord.transaction(requires_new: true) do
-      # Row-level locks prevent concurrent merges on the same pair of entries.
-      # If a concurrent request already destroyed the pending entry, lock! raises
-      # RecordNotFound — treat that as an idempotent success.
-      begin
-        pending_entry.lock!
-      rescue ActiveRecord::RecordNotFound
-        Rails.logger.info("Pending entry #{pending_entry_id} already destroyed (concurrent merge), skipping")
-        return true
-      end
-
-      begin
-        posted_entry.lock!
-      rescue ActiveRecord::RecordNotFound
-        Rails.logger.info("Posted entry #{posted_entry.id} deleted concurrently; aborting merge")
-        raise ActiveRecord::Rollback
-      end
-
-      # Capture after lock! (which reloads) to guarantee DB-fresh values and avoid
-      # stale in-memory cached associations (e.g., loaded via touch: true).
-      external_id        = pending_entry.external_id
-      pending_entry_date = pending_entry.date
-
-      # Batch all changes to the surviving posted Transaction into a single update!
-      # to avoid firing after_save callbacks twice on the same row.
-      # Lock the Transaction row so concurrent merges into the same posted entry
-      # cannot race on reading/writing extra (e.g., the manual_merge array).
-      posted_tx = posted_entry.entryable
-      posted_tx.lock! if posted_tx.is_a?(Transaction)
-
-      # Moving the attachments bypasses validation, so refuse a merge that would
-      # leave the posted transaction over the limit instead of dropping files.
-      if posted_tx.is_a?(Transaction) && pending_entry.entryable.is_a?(Transaction) &&
-          attachment_count_after_merge(from: pending_entry.entryable, to: posted_tx) > MAX_ATTACHMENTS_PER_TRANSACTION
-        Rails.logger.info("merge_with_duplicate! rejected: merging pending entry #{pending_entry_id} would exceed #{MAX_ATTACHMENTS_PER_TRANSACTION} attachments")
-        raise ActiveRecord::Rollback
-      end
-
-      if posted_tx.is_a?(Transaction)
-        tx_attrs = {}
-
-        # Merge metadata — always written so the sync engine can skip re-importing.
-        # Stored as an array so multiple pending entries merged into the same posted
-        # transaction each preserve their external_id for future sync exclusion.
-        # Legacy records written as a plain Hash are migrated to a single-element array
-        # on first append, maintaining backward compatibility.
-        if external_id.present?
-          new_record = {
-            "merged_from_entry_id"    => pending_entry_id,
-            "merged_from_external_id" => external_id,
-            "merged_at"               => Time.current.iso8601,
-            "source"                  => pending_entry.source
-          }
-          prior = case posted_tx.extra["manual_merge"]
-          when Array then posted_tx.extra["manual_merge"]
-          when Hash  then [ posted_tx.extra["manual_merge"] ]
-          else []
-          end
-          tx_attrs[:extra] = posted_tx.extra.merge("manual_merge" => prior + [ new_record ])
-        end
-
-        # Attribute inheritance — only when the posted entry is not already user-protected.
-        unless posted_entry.protected_from_sync?
-          pending_transaction = pending_entry.entryable
-          if pending_transaction.is_a?(Transaction) && pending_transaction.category_id.present?
-            tx_attrs[:category_id] = pending_transaction.category_id
-          end
-        end
-
-        posted_tx.update!(tx_attrs) if tx_attrs.any?
-
-        # Keep what the user added to the pending transaction (e.g. a receipt attached
-        # before the bank booked it); destroying the pending entry would purge it.
-        pending_transaction = pending_entry.entryable
-        carry_over_user_additions(from: pending_transaction, to: posted_tx) if pending_transaction.is_a?(Transaction)
-      end
-
-      # Date inheritance on the Entry row — separate from the Transaction update above.
-      entry_attrs = {}
-      unless posted_entry.protected_from_sync?
-        # Date: pending dates reflect actual transaction initiation time
-        entry_attrs[:date] = pending_entry_date if posted_entry.date != pending_entry_date
-        # Name + Merchant intentionally NOT inherited — booked values are canonical
-      end
-
-      # Notes are the user's own text, so they are kept even on a protected entry.
-      notes = merged_notes(posted_entry.notes, pending_entry.notes)
-      entry_attrs[:notes] = notes if notes != posted_entry.notes
-
-      posted_entry.update!(entry_attrs) if entry_attrs.any?
-
-      # Lock the posted entry so future syncs cannot overwrite the merged state
-      posted_entry.mark_user_modified!
-
-      Rails.logger.info("User merged pending entry #{pending_entry_id} (ext: #{external_id}) into posted entry #{posted_entry.id}")
-      pending_entry.destroy!
-      merge_succeeded = true
-    end
-
-    merge_succeeded
   end
 
   # Dismiss the duplicate suggestion - user says these are NOT the same transaction
@@ -886,6 +789,48 @@ class Transaction < ApplicationRecord
 
       new_tags = from.tags.where.not(id: to.tags.select(:id))
       to.tags << new_tags if new_tags.any?
+    end
+
+    def merge_duplicate_entries!(pending_entry, posted_entry)
+      pending_transaction = pending_entry.transaction
+      posted_tx = posted_entry.transaction
+      pending_entry_id = pending_entry.id
+      external_id = pending_entry.external_id
+      inherit_fields = !posted_entry.protected_from_sync? && !posted_entry.split_parent? && !posted_entry.split_child?
+      tx_attrs = {}
+
+      # Preserve all merged provider IDs, including legacy single-object metadata.
+      if external_id.present?
+        new_record = {
+          "merged_from_entry_id"    => pending_entry_id,
+          "merged_from_external_id" => external_id,
+          "merged_at"               => Time.current.iso8601,
+          "source"                  => pending_entry.source
+        }
+        prior = case posted_tx.extra["manual_merge"]
+        when Array then posted_tx.extra["manual_merge"]
+        when Hash  then [ posted_tx.extra["manual_merge"] ]
+        else []
+        end
+        tx_attrs[:extra] = posted_tx.extra.merge("manual_merge" => prior + [ new_record ])
+      end
+
+      # Attribute inheritance — only when the posted entry is not already user-protected.
+      if inherit_fields && pending_transaction.category_id.present?
+        tx_attrs[:category_id] = pending_transaction.category_id
+      end
+
+      posted_tx.update!(tx_attrs) if tx_attrs.any?
+
+      carry_over_user_additions(from: pending_transaction, to: posted_tx)
+
+      entry_attrs = {}
+      entry_attrs[:date] = pending_entry.date if inherit_fields && posted_entry.date != pending_entry.date
+      notes = merged_notes(posted_entry.notes, pending_entry.notes)
+      entry_attrs[:notes] = notes if notes != posted_entry.notes
+      posted_entry.update!(entry_attrs) if entry_attrs.any?
+      posted_entry.mark_user_modified!
+      pending_entry.destroy!
     end
 
     def attachment_count_after_merge(from:, to:)

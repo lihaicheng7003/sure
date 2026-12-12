@@ -74,28 +74,74 @@ class PendingDuplicateMergesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Please select a posted transaction to merge with", flash[:alert]
   end
 
-  test "create stores potential_posted_match metadata before merging" do
-    pending_transaction = create_pending_transaction(amount: -50, account: @account)
-    posted_transaction = create_transaction(amount: -50, account: @account)
+  test "a rejected manual merge leaves the original suggestion and user data intact" do
+    source = create_pending_transaction(amount: 50, account: @account, notes: "Keep")
+    posted = create_transaction(amount: 50, account: @account)
+    previous = create_transaction(amount: 50, account: @account)
+    source.transaction.update!(extra: source.transaction.extra.merge("potential_posted_match" => { "entry_id" => previous.id }))
+    pair = link_split_part_to_loan(source, status: "pending")
 
-    # Stub merge to prevent deletion so we can check metadata
-    Transaction.any_instance.stubs(:merge_with_duplicate!).returns(true)
+    post transaction_pending_duplicate_merges_path(source), params: { pending_duplicate_merges: { posted_entry_id: posted.id } }
 
-    post transaction_pending_duplicate_merges_path(pending_transaction), params: {
-      pending_duplicate_merges: {
-        posted_entry_id: posted_transaction.id
-      }
-    }
+    assert_redirected_to transactions_path
+    assert_predicate flash[:alert], :present?
+    assert_equal previous, source.reload.transaction.potential_duplicate_entry
+    assert_equal "Keep", source.notes
+    assert_nil posted.reload.notes
+    assert Transfer.exists?(pair.id)
+  end
 
-    pending_transaction.reload
-    metadata = pending_transaction.entryable.extra["potential_posted_match"]
+  test "annotation access cannot merge or view the manual merge picker" do
+    source = create_pending_transaction(account: @account)
+    posted = create_transaction(account: @account)
+    source.transaction.update!(extra: source.transaction.extra.merge("potential_posted_match" => { "entry_id" => posted.id }))
+    get transaction_path(source)
+    assert_select "form[action=?]", merge_duplicate_transaction_path(source.transaction)
+    assert_select "a[href=?]", new_transaction_pending_duplicate_merges_path(source)
 
-    assert_not_nil metadata
-    assert_equal posted_transaction.id, metadata["entry_id"]
-    assert_equal "manual_match", metadata["reason"]
-    assert_equal posted_transaction.amount.to_s, metadata["posted_amount"]
-    assert_equal "high", metadata["confidence"]
-    assert_equal Date.current.to_s, metadata["detected_at"]
+    account_shares(:depository_shared_with_member).update!(permission: "read_write")
+    sign_in users(:family_member)
+
+    get transaction_path(source)
+    assert_response :success
+    assert_select "form[action=?]", merge_duplicate_transaction_path(source.transaction), count: 0
+    assert_select "a[href=?]", new_transaction_pending_duplicate_merges_path(source), count: 0
+    get new_transaction_pending_duplicate_merges_path(source)
+    assert_redirected_to transactions_path
+    post transaction_pending_duplicate_merges_path(source), params: { pending_duplicate_merges: { posted_entry_id: posted.id } }
+    assert_redirected_to transactions_path
+    assert_equal I18n.t("accounts.not_authorized"), flash[:alert]
+    assert Entry.exists?(source.id)
+  end
+
+  test "manual and suggested merges cannot remove a transfer with a read only fee" do
+    source = create_pending_transaction(account: @account)
+    posted = create_transaction(account: @account)
+    source.transaction.update!(extra: source.transaction.extra.merge("potential_posted_match" => { "entry_id" => posted.id }))
+    card = accounts(:credit_card)
+    credit = create_transaction(account: card, amount: -source.amount)
+    pair = Transfer.create!(outflow_transaction: source.transaction, inflow_transaction: credit.transaction, status: :confirmed)
+    fee = create_transaction(account: card, amount: 3)
+    pair.fee_transactions << fee.transaction
+    sign_in users(:family_member)
+
+    get transaction_path(source)
+    assert_response :success
+    assert_select "form[action=?] button[disabled]", merge_duplicate_transaction_path(source.transaction)
+    assert_select "form[action=?] button:not([disabled])", dismiss_duplicate_transaction_path(source.transaction)
+    get new_transaction_pending_duplicate_merges_path(source)
+    assert_response :success
+    assert_includes response.body, I18n.t("pending_duplicate_merges.new.protected_entry")
+    assert_select "input[type=radio][value=?][disabled]", posted.id
+    assert_select "form[action=?] [type=submit]", transaction_pending_duplicate_merges_path(source), count: 0
+
+    post transaction_pending_duplicate_merges_path(source), params: { pending_duplicate_merges: { posted_entry_id: posted.id } }
+    assert_predicate flash[:alert], :present?
+    assert Transfer.exists?(pair.id)
+    post merge_duplicate_transaction_path(source.transaction)
+    assert_predicate flash[:alert], :present?
+    assert Transfer.exists?(pair.id)
+    assert_equal 4, Entry.where(id: [ source, posted, fee, credit ]).count
   end
 
   test "pending_duplicate_candidates excludes pending transactions" do

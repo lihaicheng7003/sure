@@ -43,6 +43,19 @@ class Entry::BalanceRefreshTest < ActiveSupport::TestCase
     assert_equal [ 403, 403 ], card_balance
   end
 
+  test "a regular duplicate merge refreshes balances once including the inherited posting date" do
+    pending = @from.entries.create!(name: "Pending", date: Date.yesterday, amount: 10, currency: "USD",
+      entryable: Transaction.new(extra: { "simplefin" => { "pending" => true } }))
+    posted = @from.entries.create!(name: "Booked", date: Date.current, amount: 10, currency: "USD", entryable: Transaction.new)
+    assert_difference -> { @from.syncs.count }, 1 do
+      assert pending.transaction.merge_with_duplicate!(user: @user, posted_entry: posted)
+      perform_enqueued_jobs(only: SyncJob)
+    end
+    assert_equal Date.yesterday, posted.reload.date
+    assert_equal 890, @from.reload.balance
+    assert_equal 890, @from.balances.find_by!(date: Date.yesterday).end_balance
+  end
+
   test "a family sync that finishes consumes the balance refresh without a second sync" do
     family_sync = @family.syncs.create!(window_start_date: Date.current)
     family_sync.perform
