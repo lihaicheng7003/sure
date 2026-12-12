@@ -383,6 +383,11 @@ class Sync < ApplicationRecord
 
       if current.pending?
         current.expand_window_if_needed(new_window_start_date, new_window_end_date)
+        # A family sync may adopt this job and cancel it before it starts.
+        # Remember the committed ledger change independently of its window.
+        if fresh_balance && !current.data&.dig("fresh_balance")
+          current.update!(data: (current.data || {}).merge("fresh_balance" => true))
+        end
         true
       else
         # A deletion can invalidate balances already calculated by this job.
@@ -621,18 +626,17 @@ class Sync < ApplicationRecord
       queue_full_resync
     end
 
-    # A loan input can change while this sync runs. The running sync cannot
-    # widen its own window, so run a fresh full sync now that this one is done.
     def queue_full_resync
-      # A fresh read sees a request the web process wrote after this sync
-      # loaded its own row.
-      return unless Sync.where(id: id).pick(:full_resync_requested)
+      # A cancelled pending job never read the ledger. Once it has started,
+      # only later requests (which another process may have set) need a retry.
+      missed_balance = stale? && !syncing_at? && data&.dig("fresh_balance")
+      return unless missed_balance || Sync.where(id: id).pick(:full_resync_requested)
 
       # Another partial sync can already be running. Mark it even when its
       # window covers the request; one being finalized is skipped (SKIP
       # LOCKED) and a new sync is queued.
       running = syncable.syncs.visible.where(status: "syncing").first
-      syncable.sync_later unless running&.request_full_resync_while_running
+      syncable.sync_later(fresh_balance: syncable_type == "Account") unless running&.request_full_resync_while_running
 
       update_column(:full_resync_requested, false)
     rescue => e

@@ -57,11 +57,9 @@ module Syncable
   def sync_later(parent_sync: nil, window_start_date: nil, window_end_date: nil, fresh_balance: false)
     Sync.transaction do
       with_lock do
-        # A sync with the same parent (or none on both sides) is preferred, and
-        # past the visible window it is the only one joined. Another parent
-        # would finalize without waiting for it, and a standalone request joined
-        # to a parent's sync, or adopted by one, would be lost if that parent
-        # were cancelled; those get their own sync, which runs after the waiter.
+        # Prefer the same parent and only join older waiters with that parent.
+        # A visible job may be adopted by a family sync. Preserve a required
+        # balance refresh so cancellation can enqueue it independently.
         joinable = self.syncs.joinable
         sync = joinable.where(parent_id: parent_sync&.id).ordered.first ||
           joinable.visible.ordered.first
@@ -78,6 +76,7 @@ module Syncable
         else
           sync = self.syncs.create!(
             parent: parent_sync,
+            data: ({ "fresh_balance" => true } if fresh_balance),
             window_start_date: window_start_date,
             window_end_date: window_end_date
           )

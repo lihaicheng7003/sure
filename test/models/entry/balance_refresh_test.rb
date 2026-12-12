@@ -43,6 +43,39 @@ class Entry::BalanceRefreshTest < ActiveSupport::TestCase
     assert_equal [ 403, 403 ], card_balance
   end
 
+  test "a family sync that finishes consumes the balance refresh without a second sync" do
+    family_sync = @family.syncs.create!(window_start_date: Date.current)
+    family_sync.perform
+    pending = family_sync.children.find_by!(syncable: @to)
+    pending.update!(data: { "keep" => true })
+    assert_no_difference -> { @to.syncs.count } do
+      assert reviewed_call("id" => @pair.outflow_transaction_id)[:success]
+      perform_enqueued_jobs(only: SyncJob)
+    end
+    assert pending.reload.completed?
+    assert pending.data["keep"]
+    assert_equal [ 400, 400 ], card_balance
+  end
+
+  %i[before after].each do |order|
+    test "cancelling family sync started #{order} deletion preserves queued balance changes" do
+      family_sync = @family.syncs.create!(window_start_date: Date.current)
+      family_sync.perform if order == :before
+      assert reviewed_call("id" => @pair.outflow_transaction_id)[:success]
+      family_sync.perform if order == :after
+      pending = family_sync.children.where(syncable: [ @from, @to ])
+      assert_equal 2, pending.count
+      assert pending.all?(&:pending?)
+      assert family_sync.request_cancel!
+      assert pending.reload.all?(&:stale?)
+
+      perform_enqueued_jobs(only: SyncJob)
+      assert_equal 1000, @from.reload.balance
+      assert_equal [ 400, 400 ], card_balance
+      assert_empty @to.syncs.incomplete
+    end
+  end
+
   test "a failure scheduling one account does not block the others" do
     refresh = Entry::BalanceRefresh.new
     @from.stubs(:sync_later).raises(StandardError)
