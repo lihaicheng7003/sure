@@ -5,6 +5,43 @@ class PlaidAccount::Transactions::ProcessorTest < ActiveSupport::TestCase
     @plaid_account = plaid_accounts(:one)
   end
 
+  test "a posted date correction reopens a confirmed match and preserves both entries, notes and fees" do
+    account = @plaid_account.current_account
+    date = Date.new(2025, 4, 15)
+    debit = account.entries.create!(name: "Initial bank name", external_id: "review-date", source: "plaid",
+      amount: 125, currency: "USD", date: date, entryable: Transaction.new)
+    credit = accounts(:credit_card).entries.create!(name: "Receipt", amount: -125, currency: "USD", date: date, entryable: Transaction.new)
+    pair = Transfer.create!(outflow_transaction: debit.transaction, inflow_transaction: credit.transaction, notes: "Wire fee included")
+    pair.confirm!
+    fee = account.entries.create!(name: "Wire fee", amount: 3, currency: "USD", date: date, entryable: Transaction.new(transfer_id: pair.id))
+    row = { "transaction_id" => "review-date", "amount" => 125, "iso_currency_code" => "USD", "original_description" => "Corrected bank name" }
+    sync_date = ->(posted) do
+      @plaid_account.update!(raw_transactions_payload: { modified: [ row.merge("date" => posted.iso8601) ] })
+      PlaidAccount::Transactions::Processor.new(@plaid_account).process
+    end
+
+    assert_difference -> { DebugLogEntry.where(source: "Transfer", provider_key: "plaid").count }, 1 do
+      2.times { sync_date.call(date - 45) }
+    end
+    assert_equal [ date - 45, "Corrected bank name" ], debit.reload.values_at(:date, :name)
+    assert_equal date, credit.reload.date
+    assert pair.reload.needs_review?
+    assert_equal "Wire fee included", pair.notes
+    assert_equal [ fee.entryable_id ], pair.fee_transactions.ids
+    assert_equal %w[standard standard], [ debit.transaction.kind, credit.transaction.kind ]
+    assert pair.update(notes: "Checked bank statement")
+    assert_raises(ActiveRecord::RecordInvalid) { pair.confirm! }
+    assert pair.reload.needs_review?
+
+    sync_date.call(date - 13)
+    assert pair.reload.needs_review?
+    pair.confirm!
+    assert pair.reload.confirmed?
+    assert_equal "Checked bank statement", pair.notes
+    assert_equal [ fee.entryable_id ], pair.fee_transactions.ids
+    assert_equal date - 13, debit.reload.date
+  end
+
   test "processes added and modified plaid transactions" do
     added_transactions = [ { "transaction_id" => "123" } ]
     modified_transactions = [ { "transaction_id" => "456" } ]

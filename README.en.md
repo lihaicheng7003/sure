@@ -25,7 +25,7 @@ If you have a member or administrator account, enable preview features under **S
 
 ## AI assistant
 
-- **Transaction review and receipts.** The built-in assistant lists proposed transaction creations, edits and deletions for review. Reply “confirm” to apply the list and see the results. If the model retries without an idempotency key, the same purchase can appear twice and both entries can post. Check for repeated items before confirming.
+- **Transaction review and receipts.** The built-in assistant lists proposed transaction creations, edits and deletions for review. Reply “confirm” to apply the list and see the results. Within one review, identical purchases appear once when the model omits the idempotency key on a retry. Reusing the original key in a later proposal returns the existing entry.
 - **External assistants (MCP).** After obtaining the user’s approval, the client must supply a confirmation flag and an idempotency key to create a transaction. Retrying the same transaction with that key returns the existing entry. [MCP tool guide](docs/hosting/mcp.md)
 - **Portfolio analysis.** A holdings query reports each position’s share of its account and its share of all holdings that match the filters. It converts values to the family currency. When an exchange rate is missing, the tool names the affected currencies and reports the convertible holdings as a subtotal.
 - **Multi-turn conversations.** With compatible providers such as DeepSeek, Sure saves each round’s tool calls, results and reasoning fields. With a small context window, the assistant loads tools on demand and shortens holdings and transaction lists. It can recover a receipt from saved write results if the model’s final summary is interrupted.

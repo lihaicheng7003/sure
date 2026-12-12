@@ -15,7 +15,7 @@ class Message < ApplicationRecord
   # Clears the "Thinking…" bubble if the provider errors before any text streams.
   after_destroy_commit -> { broadcast_remove_to chat }, if: :broadcast?
 
-  scope :ordered, -> { order(created_at: :asc) }
+  scope :ordered, -> { order(:created_at, :id) }
 
   private
     def broadcast?

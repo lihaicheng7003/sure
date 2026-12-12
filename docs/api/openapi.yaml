@@ -2116,6 +2116,7 @@ components:
           enum:
           - pending
           - confirmed
+          - needs_review
         date:
           type: string
           format: date
@@ -6680,14 +6681,15 @@ paths:
       schema:
         type: string
     post:
-      summary: Retry the last assistant response
+      summary: Retry the failed response to the latest user message
       tags:
       - Chat Messages
       security:
       - apiKeyAuth: []
       responses:
         '202':
-          description: retry started
+          description: retry accepted with the assistant message ID, including an
+            existing reply recovered from saved operations
           content:
             application/json:
               schema:
@@ -6699,7 +6701,7 @@ paths:
               schema:
                 "$ref": "#/components/schemas/ErrorResponse"
         '422':
-          description: no assistant message available
+          description: no failed response to retry, or a reply is already pending
           content:
             application/json:
               schema:
@@ -11071,9 +11073,9 @@ paths:
               schema:
                 "$ref": "#/components/schemas/ErrorResponse"
         '422':
-          description: validation error - unknown nature, an amount or nature change
-            on a transfer, malformed tag_ids, or a tag, category or merchant id the
-            family cannot use
+          description: validation error - unknown nature, a single-leg amount or nature
+            change on a paired transaction, malformed tag_ids, or a tag, category
+            or merchant id the family cannot use
           content:
             application/json:
               schema:
@@ -11189,6 +11191,7 @@ paths:
           enum:
           - pending
           - confirmed
+          - needs_review
         description: Filter by transfer status
       - name: account_id
         in: query

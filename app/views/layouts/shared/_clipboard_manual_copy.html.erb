@@ -1,0 +1,10 @@
+<template id="clipboard-manual-copy-template">
+  <%= render DS::Dialog.new(id: "clipboard-manual-copy", disable_frame: true, data: { turbo_temporary: true }) do |dialog| %>
+    <% dialog.with_header(title: t("clipboard.manual_copy.title"), subtitle: t("clipboard.manual_copy.instructions")) %>
+    <% dialog.with_body do %>
+      <%= text_area_tag nil, nil, rows: 4, readonly: true, autofocus: true, spellcheck: false,
+                        aria: { label: t("clipboard.manual_copy.text") },
+                        class: "w-full rounded-lg border border-secondary bg-surface-inset p-3 font-mono text-base text-primary focus-ring" %>
+    <% end %>
+  <% end %>
+</template>

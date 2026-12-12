@@ -16,11 +16,12 @@ class Assistant::Responder
     function_results.chunk_while { |a, b| a[:round] == b[:round] }.to_a
   end
 
-  def initialize(message:, instructions:, function_tool_caller:, llm:)
+  def initialize(message:, instructions:, function_tool_caller:, llm:, around_tool_round: ->(&work) { work.call })
     @message = message
     @instructions = instructions
     @function_tool_caller = function_tool_caller
     @llm = llm
+    @around_tool_round = around_tool_round
   end
 
   def on(event_name, &block)
@@ -29,26 +30,24 @@ class Assistant::Responder
 
   def respond(previous_response_id: nil)
     response, response_has_text = request_response(previous_response_id: previous_response_id)
-    any_response_has_text = response_has_text
     in_flight_function_results = []
     iteration = 0
+    selection_rounds = 0
 
     while response.function_requests.any?
-      iteration += 1
-      if iteration > max_tool_call_iterations
+      if response.function_requests.all? { |request| request.function_name == Assistant::Function::SelectTool.name }
+        selection_rounds += 1
+      else
+        iteration += 1
+      end
+      if iteration > max_tool_call_iterations || selection_rounds > max_tool_call_iterations
         raise ToolCallLimitError,
               "Assistant exceeded the tool-call limit of #{max_tool_call_iterations} for one response"
       end
 
-      function_tool_calls = function_tool_caller.fulfill_requests(response.function_requests)
-      function_results = function_tool_calls.map(&:to_result)
-      metadata = {}
-      if response.respond_to?(:assistant_content)
-        metadata[:assistant_content] = response.assistant_content
-        metadata[:reasoning_content] = response.reasoning_content unless response.reasoning_content.nil?
+      function_results = @around_tool_round.call do
+        fulfill_round(response, iteration + selection_rounds, in_flight_function_results)
       end
-      in_flight_function_results.concat(function_results.map { |result| result.merge(metadata, round: iteration) })
-      emit(:response, metadata.merge(id: response.id, function_tool_calls: function_tool_calls))
 
       # On the final permitted round the follow-up request forbids further
       # tool calls via tool_choice, so the model must answer in text with
@@ -63,18 +62,43 @@ class Assistant::Responder
         previous_response_id: response.id,
         tool_choice: final_round ? :none : nil
       )
-      any_response_has_text ||= response_has_text
     end
 
-    raise EmptyResponseError, "Assistant returned neither text nor tool calls" unless any_response_has_text
+    unless response_has_text
+      reason = in_flight_function_results.empty? ? "Assistant returned neither text nor tool calls" : "Provider returned an empty final summary"
+      raise EmptyResponseError, reason
+    end
 
     final_event = { id: response.id }
+    final_event[:next_pages] = response.next_pages if response.respond_to?(:next_pages) && response.next_pages.present?
     final_event[:reasoning_content] = response.reasoning_content if response.respond_to?(:reasoning_content) && !response.reasoning_content.nil?
     emit(:response, final_event)
+    response_has_text
   end
 
   private
     attr_reader :message, :instructions, :function_tool_caller, :llm
+
+    def fulfill_round(response, round, in_flight_function_results)
+      function_tool_calls = function_tool_caller.fulfill_requests(response.function_requests)
+      function_results = function_tool_calls.map(&:to_result)
+      recorded = in_flight_function_results.pluck(:call_id).to_set
+      new_calls = function_tool_calls.reject { |call| recorded.include?(call.provider_call_id) }
+      return function_results if new_calls.empty?
+
+      metadata = {}
+      if response.respond_to?(:assistant_content)
+        metadata[:assistant_content] = response.assistant_content
+        metadata[:reasoning_content] = response.reasoning_content unless response.reasoning_content.nil?
+      elsif provider_preserves_response_context?
+        # Responses follow-ups normally use a cursor. Keep the preamble and
+        # call grouping locally for a later turn that has to replay the chain.
+        metadata[:assistant_content] = response.messages.filter_map(&:output_text).join.presence
+      end
+      emit(:response, metadata.merge(id: response.id, function_tool_calls: new_calls))
+      in_flight_function_results.concat(new_calls.map { |call| call.to_result.merge(metadata, round: round) })
+      function_results
+    end
 
     def request_response(function_results: [], previous_response_id: nil, tool_choice: nil)
       response_has_text = false
@@ -98,14 +122,30 @@ class Assistant::Responder
         end
       end
 
-      response = get_llm_response(
-        streamer: streamer,
-        function_results: function_results,
-        previous_response_id: previous_response_id,
-        tool_choice: tool_choice
-      )
+      begin
+        emit(:before_step)
+        response = get_llm_response(
+          streamer: streamer,
+          function_results: function_results,
+          previous_response_id: previous_response_id,
+          tool_choice: tool_choice
+        )
+      rescue Provider::Openai::Error => error
+        raise unless error.failure_code == :previous_response_not_found && previous_response_id.present? && function_results.empty? && !response_has_text
 
-      response_has_text ||= response.messages.any? { |response_message| response_message.output_text.present? }
+        # Only the first request can be replayed from the visible transcript.
+        previous_response_id = nil
+        leading_whitespace.clear
+        retry
+      end
+
+      unless response_has_text
+        response.messages.each do |response_message|
+          next if response_message.output_text.blank?
+          emit(:output_text, response_message.output_text)
+          response_has_text = true
+        end
+      end
       [ response, response_has_text ]
     end
 
@@ -174,12 +214,8 @@ class Assistant::Responder
       return @complete_chat_messages if defined?(@complete_chat_messages)
 
       @complete_chat_messages =
-        if chat&.messages
-          chat.messages
-              .where(type: [ "UserMessage", "AssistantMessage" ], status: "complete")
-              .includes(:tool_calls)
-              .ordered
-              .to_a
+        if chat && message.created_at
+          chat.history_before(message).includes(:tool_calls).to_a << message
         else
           []
         end
@@ -208,14 +244,13 @@ class Assistant::Responder
     end
 
     def append_tool_history(messages, chat_message)
-      calls_by_id = chat_message.tool_calls.index_by(&:provider_call_id)
-      if chat_message.tool_call_rounds.blank?
-        # DeepSeek cannot replay a historical tool round whose reasoning was never stored.
-        deepseek = [ chat_message.ai_model, message.ai_model ].any? { |model| model.to_s.match?(/deepseek/i) }
+      deepseek = [ chat_message.ai_model, message.ai_model ].any? { |model| model.to_s.match?(/deepseek/i) }
+      if chat_message.tool_call_rounds.blank? || (deepseek && chat_message.provider_id.present? && chat_message.tool_call_rounds.none? { |round| round["reasoning_content"] })
+        # DeepSeek cannot replay legacy or native tool rounds whose reasoning was never stored.
         legacy = { role: "assistant", content: chat_message.content.to_s }
-        legacy[:tool_calls] = calls_by_id.values.map(&:to_tool_call) unless deepseek
+        legacy[:tool_calls] = chat_message.tool_calls.map(&:to_tool_call) unless deepseek
         messages << legacy if legacy[:content].present? || legacy[:tool_calls].present?
-        calls_by_id.each_value { |call| messages << tool_result_message(call.to_result) } unless deepseek
+        chat_message.tool_calls.each { |call| messages << tool_result_message(call.to_result) } unless deepseek
         return
       end
 
@@ -223,14 +258,12 @@ class Assistant::Responder
       # Replay it once in its original round and leave only the summary in the final message.
       intermediate_text = chat_message.tool_call_rounds.filter_map { |round| round["assistant_content"] }.join
       final = { role: "assistant", content: chat_message.content.to_s.delete_prefix(intermediate_text) }
-      chat_message.tool_call_rounds.each do |round|
-        call_ids = round.fetch("call_ids")
-        if call_ids.empty?
+      chat_message.each_tool_round do |round, calls|
+        if round["call_ids"] == []
           final[:reasoning_content] = round["reasoning_content"] unless round["reasoning_content"].nil?
           next
         end
 
-        calls = call_ids.filter_map { |id| calls_by_id.delete(id) }
         next if calls.empty?
 
         assistant = { role: "assistant", content: round["assistant_content"].to_s, tool_calls: calls.map(&:to_tool_call) }
@@ -239,11 +272,6 @@ class Assistant::Responder
         calls.each { |call| messages << tool_result_message(call.to_result) }
       end
 
-      # Keep ungrouped calls from turns partially written by an older worker.
-      if calls_by_id.any?
-        messages << { role: "assistant", content: "", tool_calls: calls_by_id.values.map(&:to_tool_call) }
-        calls_by_id.each_value { |call| messages << tool_result_message(call.to_result) }
-      end
       messages << final if final[:content].present? || final.key?(:reasoning_content)
     end
 

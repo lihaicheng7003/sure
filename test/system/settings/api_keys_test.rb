@@ -78,4 +78,40 @@ class Settings::ApiKeysTest < ApplicationSystemTestCase
       assert_text "API Keys"
     end
   end
+
+  test "copies without Clipboard API and offers manual selection if copying is denied" do
+    visit new_settings_api_key_path
+    fill_in "API Key Name", with: "Clipboard test"
+    choose "Read Only"
+    click_button "Save API Key"
+
+    source = find("[data-clipboard-target='source']").text
+    button = find("button[data-action='clipboard#copy']")
+    page.execute_script <<~JS
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      document.execCommand = command => {
+        const field = document.activeElement;
+        window.copiedText = field.value.slice(field.selectionStart, field.selectionEnd);
+        return command === "copy";
+      };
+    JS
+    button.click
+    assert_selector "button[data-action='clipboard#copy']:focus", text: "Copied"
+    assert_equal source, page.evaluate_script("window.copiedText")
+
+    page.execute_script <<~JS
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new DOMException("Denied", "NotAllowedError")) }
+      });
+    JS
+    button.click
+    assert_selector "dialog#clipboard-manual-copy[open]", text: "Copy manually"
+    within "#clipboard-manual-copy" do
+      assert_equal source, find("textarea[aria-label='Text to copy'][readonly]").value
+      find("button[aria-label='Close']").click
+    end
+    assert_no_selector "#clipboard-manual-copy", visible: :all
+    assert_selector "button[data-action='clipboard#copy']:focus", text: "Copy API Key"
+  end
 end

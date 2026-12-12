@@ -1,0 +1,35 @@
+<%= tag.div class: "space-y-4", data: { controller: ("purchase-pause-expense-search" if @legacy_search) } do %>
+  <%= purchase_pause_link(@pause.name, href: purchase_pause_path(@pause), icon: "arrow-left", variant: :ghost) %>
+  <h1 class="text-2xl font-semibold text-primary"><%= t(".title") %></h1>
+  <% search_form = dom_id(@pause, :expense_search) %>
+  <% results = dom_id(@pause, :expense_results) %>
+  <%= styled_form_with url: expenses_purchase_pause_path(@pause), method: :post, id: search_form,
+                       data: { turbo_frame: results }, class: "flex flex-wrap items-end gap-2" do |f| %>
+    <%= f.search_field :purchase_pause_expense_query, label: t(".query"), value: @expense_query,
+                       class: "privacy-sensitive privacy-sensitive-interactive" %>
+    <%= render DS::Button.new(text: t(".search"), type: :submit, variant: :secondary) %>
+  <% end %>
+  <%= turbo_frame_tag results, target: "_top", class: "block space-y-4" do %>
+    <%= hidden_field_tag :per_page, @pagy.limit, form: search_form, id: nil %>
+    <% if @expenses.empty? %>
+      <%= render DS::EmptyState.new(icon: "receipt", title: t(".empty")) %>
+    <% else %>
+      <%= render DS::Table.new(rows: @expenses, label: t(".title")) do |table| %>
+        <% table.with_column(t(".date")) { |entry| l(entry.date) } %>
+        <% table.with_column(t(".expense"), class: "privacy-sensitive") { |entry| entry.name } %>
+        <% table.with_column(t(".account"), class: "privacy-sensitive") { |entry| entry.account.name } %>
+        <% table.with_column(t(".amount"), numeric: true, class: "privacy-sensitive") { |entry| purchase_pause_amount(entry.amount_money) } %>
+        <% table.with_column(t(".action")) do |entry| %>
+          <%= purchase_pause_button(@pause, "purchase", label: t(".link"), expense: entry) %>
+        <% end %>
+      <% end %>
+      <% if @pagy.pages > 1 %>
+        <% pagination_form = dom_id(@pause, :expense_pagination) %>
+        <%= form_with url: expenses_purchase_pause_path(@pause), method: :post, id: pagination_form, data: { turbo_frame: results } do |pager| %>
+          <%= pager.hidden_field :purchase_pause_expense_query, value: @expense_query, id: nil %>
+          <%= render "shared/pagination", pagy: @pagy, form: pagination_form %>
+        <% end %>
+      <% end %>
+    <% end %>
+  <% end %>
+<% end %>

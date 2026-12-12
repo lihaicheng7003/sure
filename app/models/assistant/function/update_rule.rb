@@ -80,6 +80,7 @@ class Assistant::Function::UpdateRule < Assistant::Function
     return error("invalid_rule", "The rule was not updated.", problems: problems) if problems.any?
 
     rule.save!
+    saved = true
     rule = find_rule(rule.id)
 
     message =
@@ -96,6 +97,6 @@ class Assistant::Function::UpdateRule < Assistant::Function
       message: message
     }
   rescue Rule::SafeRegex::TimeoutError
-    regex_timeout_error(rule, was_active && !rule.active ? "The rule was updated and deactivated." : "The rule was updated.")
+    regex_timeout_error(rule, was_active && !rule.active ? "The rule was updated and deactivated." : "The rule was updated.").merge(rule_saved: saved == true)
   end
 end

@@ -182,18 +182,14 @@ class Portfolio::FlowClassifierTest < ActiveSupport::TestCase
     assert_equal :internal, @family_scope.classify_ids([ outflow.id ])[outflow.id]
   end
 
-  # Transfer checks the signs only when it is saved. A leg whose amount
-  # changes sign afterwards (a provider re-sync writes the amount again) can
-  # become another transfer's leg on the other side, and the transfers join
-  # would then match both. Each form takes the transfer on the side the
-  # leg's sign allows: the inflow while it is negative, the outflow while it
-  # is positive.
+  # A historical leg can have two matches after a sign correction. Both
+  # classifiers use the match on the side consistent with the saved amount.
   test "a transaction on two transfers is linked on the side its sign allows" do
     first = create_linked_transfer(family: @family, from: @checking, to: @brokerage, amount: 100)
     leg = first.inflow_transaction.entry
     leg.update!(amount: 100)
     ira_leg = create_labelled_transaction(account: @ira, label: nil, amount: -100, kind: "funds_movement")
-    Transfer.create!(outflow_transaction: leg.entryable, inflow_transaction: ira_leg.entryable, status: "confirmed")
+    Transfer.insert!({ outflow_transaction_id: leg.entryable_id, inflow_transaction_id: ira_leg.entryable_id, status: "confirmed" })
 
     assert_equal [ first.id ], Transfer.where(inflow_transaction_id: leg.entryable_id).pluck(:id), "precondition: still the first transfer's inflow"
     assert_equal :internal, @family_scope.classify(leg.reload)

@@ -5,6 +5,14 @@ module PaginationHelper
   # 3-page pager would render as "1 3" with the middle page missing.
   SHORT_SERIES_LENGTH = 5
 
+  def pagination_page(pagy, page, form:, **options, &block)
+    if form
+      button_tag(type: :submit, form: form, name: :page, value: page, **options, &block)
+    else
+      link_to(pagy_url_for(pagy, page), data: { turbo_frame: :_top }, **options, &block)
+    end
+  end
+
   # Per-slot rendering plan for `pagy.series` on the shared pagination bar, one
   # entry per slot:
   #

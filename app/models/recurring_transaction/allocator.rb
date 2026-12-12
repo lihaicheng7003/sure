@@ -109,7 +109,7 @@ class RecurringTransaction
     #
     # categorize: true applies the bill's category to the entry. It is opt-in
     # because only the caller knows whether its user may annotate the transaction.
-    def allocate!(amount: nil, entry: nil, paid_on: nil, source: nil, cap_at_remaining: false, categorize: false)
+    def allocate!(amount: nil, entry: nil, paid_on: nil, source: nil, cap_at_remaining: false, categorize: false, allocation_id: nil)
       occurrence.with_lock do
         with_entry_lock(entry) do
           allocated, source_amount, source_currency = resolve_amounts(amount, entry)
@@ -129,6 +129,7 @@ class RecurringTransaction
           end
 
           allocation = occurrence.allocations.create!(
+            id: allocation_id,
             entry: entry,
             allocated_amount: allocated,
             currency: occurrence.currency,
@@ -253,13 +254,14 @@ class RecurringTransaction
     # Settles the remainder with no transaction, as a user decision, so it
     # never auto-reopens. A backdated settlement carries its real payment date
     # into the history instead of defaulting to today.
-    def mark_paid!(paid_on: nil)
+    def mark_paid!(paid_on: nil, allocation_id: nil)
       occurrence.with_lock do
         freeze_expected_amount!
         remaining = occurrence.remaining_amount
 
         if remaining.positive?
           occurrence.allocations.create!(
+            id: allocation_id,
             allocated_amount: remaining,
             currency: occurrence.currency,
             state: "confirmed",

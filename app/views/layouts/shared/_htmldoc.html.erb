@@ -35,6 +35,7 @@
 
     <%# Custom overrides for browser's confirm API  %>
     <%= render "layouts/shared/confirm_dialog" %>
+    <%= render "layouts/shared/clipboard_manual_copy" %>
 
     <% super_admin_bar_visible = Current.true_user&.super_admin? && show_super_admin_bar? %>
     <% approval_bar_visible = Current.true_user&.impersonated_support_sessions&.initiated&.any? %>

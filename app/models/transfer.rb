@@ -6,14 +6,15 @@ class Transfer < ApplicationRecord
 
   attr_accessor :source_fee_amount, :destination_fee_amount, :tag_ids
 
-  enum :status, { pending: "pending", confirmed: "confirmed" }
+  enum :status, { pending: "pending", confirmed: "confirmed", needs_review: "needs_review" }
 
-  validates :inflow_transaction_id, uniqueness: true
-  validates :outflow_transaction_id, uniqueness: true
+  scope :involving, ->(ids) { where(inflow_transaction_id: ids).or(where(outflow_transaction_id: ids)) }
+  scope :awaiting_review, -> { where(status: %w[pending needs_review]) }
+
+  validate :legs_available
 
   validate :transfer_has_different_accounts
-  validate :transfer_has_opposite_amounts
-  validate :transfer_within_date_range
+  validate :transfer_amounts_and_dates, unless: :needs_review?
   validate :transfer_has_same_family
 
   # Runs on every destroy, including the cascade when one leg's transaction
@@ -26,6 +27,10 @@ class Transfer < ApplicationRecord
   before_destroy :lock_row, prepend: true
 
   class << self
+    def lock_legs(ids)
+      Transaction.where(id: ids).order(:id).lock.pluck(:id)
+    end
+
     # The outflow leg's kind for a transfer into this account. Transfer::Creator,
     # Family::DataImporter, auto-matching, rules and manual matches all call
     # it (the inflow leg is always funds_movement, see kind_for_leg).
@@ -196,11 +201,12 @@ class Transfer < ApplicationRecord
       # Raises RecordNotFound when the transfer was removed in the meantime,
       # for example with an unsplit part, instead of giving its surviving leg a
       # transfer kind.
-      Transfer.lock.find(id)
+      current = Transfer.lock.find(id)
+      reload if current.status != status
       update!(status: "confirmed")
 
       # The kind is determined by the DESTINATION account (inflow), matching Transfer::Creator logic
-      outflow_kind = Transfer.kind_for_account(to_account, from_account: from_account)
+      outflow_kind = kind_for_leg(outflow_transaction)
       outflow_attrs = { kind: outflow_kind }
 
       if outflow_kind == "investment_contribution" && outflow_transaction.category_id.blank?
@@ -225,6 +231,39 @@ class Transfer < ApplicationRecord
     inflow_transaction&.entry&.date
   end
 
+  def date_window_days
+    pending? ? 4 : 30
+  end
+
+  def dates_within_window?(first, second)
+    (first - second).abs <= date_window_days
+  end
+
+  def ready_to_confirm?
+    pairing_discrepancies(inflow_transaction.entry, outflow_transaction.entry, days: 30).empty?
+  end
+
+  # Called under the transfer lock, after both the entry and its provider
+  # metadata have been saved. Keep the link, notes and fee entries for review.
+  def review_provider_correction!(entry)
+    return if needs_review?
+    discrepancies = pairing_discrepancies(*saved_legs, days: date_window_days)
+    return if discrepancies.empty?
+
+    was_confirmed = confirmed?
+    update!(status: :needs_review)
+    if was_confirmed
+      [ inflow_transaction, outflow_transaction ].each do |leg|
+        leg = entry.transaction if leg.id == entry.entryable_id
+        leg.update!(kind: "standard") if leg.transfer? && !leg.locked?(:kind)
+      end
+    end
+    DebugLogEntry.capture(category: "provider_sync", level: "warn", message: "Provider correction requires a transfer review",
+      source: self.class.name, provider_key: entry.source, account: entry.account, family: entry.account.family,
+      account_provider: entry.account.account_providers.detect { |link| link.provider_type.delete_suffix("Account").underscore == entry.source },
+      metadata: { entry_id: entry.id, transfer_id: id, discrepancies: discrepancies })
+  end
+
   def sync_account_later
     inflow_transaction&.entry&.sync_account_later
     outflow_transaction&.entry&.sync_account_later
@@ -240,6 +279,22 @@ class Transfer < ApplicationRecord
   end
 
   private
+    def legs_available
+      assigning_legs = new_record? || will_save_change_to_inflow_transaction_id? || will_save_change_to_outflow_transaction_id?
+      return unless assigning_legs || will_save_change_to_status?(to: "confirmed")
+      ids = [ inflow_transaction_id, outflow_transaction_id ].compact
+      return if ids.empty?
+
+      # The unique index covers the pair. Serialize competitors for either leg
+      # before checking occupancy, including matches that swap a leg's role.
+      Transfer.lock_legs(ids) if assigning_legs
+      occupied = Transfer.uncached do
+        Transfer.involving(ids).where.not(id: id).pluck(:inflow_transaction_id, :outflow_transaction_id).flatten
+      end
+      errors.add(:inflow_transaction_id, :taken) if occupied.include?(inflow_transaction_id)
+      errors.add(:outflow_transaction_id, :taken) if occupied.include?(outflow_transaction_id)
+    end
+
     # Reads the status under the lock. When a confirm committed after the
     # caller loaded this transfer, the legs it loaded are stale too, so they are
     # read again: release_transactions resets the kinds the confirm set.
@@ -304,27 +359,29 @@ class Transfer < ApplicationRecord
       errors.add(:base, :same_family) unless to_account&.family == from_account&.family
     end
 
-    def transfer_has_opposite_amounts
-      return unless inflow_transaction&.entry && outflow_transaction&.entry
-
-      inflow_entry = inflow_transaction.entry
-      outflow_entry = outflow_transaction.entry
-
-      inflow_amount_raw = inflow_entry.amount
-      outflow_amount_raw = outflow_entry.amount
-
-      errors.add(:base, :opposite_amounts) unless inflow_amount_raw.negative? && outflow_amount_raw.positive?
-
-      if inflow_entry.currency == outflow_entry.currency
-        errors.add(:base, :opposite_amounts) if inflow_amount_raw + outflow_amount_raw != 0
+    def transfer_amounts_and_dates
+      pairing_discrepancies(*saved_legs, days: date_window_days).each do |reason|
+        errors.add(:base, reason, **(reason == :within_days ? { count: date_window_days } : {}))
       end
     end
 
-    def transfer_within_date_range
-      return unless inflow_transaction&.entry && outflow_transaction&.entry
+    def saved_legs
+      # A candidate may have been loaded before a concurrent edit committed.
+      ids = [ inflow_transaction_id, outflow_transaction_id ].compact
+      stored = Entry.uncached do
+        Entry.where(entryable_type: "Transaction", entryable_id: ids).select(:entryable_id, :amount, :currency, :date).index_by(&:entryable_id)
+      end
+      [ stored[inflow_transaction_id] || inflow_transaction&.entry, stored[outflow_transaction_id] || outflow_transaction&.entry ]
+    end
 
-      date_diff = (inflow_transaction.entry.date - outflow_transaction.entry.date).abs
-      max_days = status == "confirmed" ? 30 : 4
-      errors.add(:base, :within_days, count: max_days) if date_diff > max_days
+    def pairing_discrepancies(inflow, outflow, days:)
+      return [] unless inflow && outflow
+
+      reasons = []
+      if !inflow.amount.negative? || !outflow.amount.positive? || (inflow.currency == outflow.currency && inflow.amount != -outflow.amount)
+        reasons << :opposite_amounts
+      end
+      reasons << :within_days if inflow.date && outflow.date && (inflow.date - outflow.date).abs > days
+      reasons
     end
 end

@@ -7,7 +7,7 @@ class AutoMatchesController < ApplicationController
 
   def index
     @family = Current.family
-    scope = Transfer.pending
+    scope = Transfer.awaiting_review
       .where(inflow_transaction_id: accessible_transaction_ids)
       .where(outflow_transaction_id: accessible_transaction_ids)
       .includes(inflow_transaction: [ { entry: :account }, :merchant ], outflow_transaction: [ { entry: :account }, :merchant ])

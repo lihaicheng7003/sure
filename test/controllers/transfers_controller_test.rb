@@ -12,6 +12,31 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "a provider correction is reviewable and can only be confirmed after the dates agree" do
+    pair = transfers(:one)
+    pair.confirm!
+    debit = pair.outflow_transaction.entry
+    date = pair.inflow_transaction.entry.date
+    debit.date = date - 45
+    debit.save_provider_transaction!
+    get auto_matches_url
+    assert_select "a[href=?]", transfer_path(pair), text: "Review transfer"
+    get transfer_url(pair)
+    assert_select "#drawer", text: /bank corrected/
+    assert_select "#drawer form[action*='confirmed']", count: 0
+    patch transfer_url(pair), params: { transfer: { status: "confirmed" } }
+    assert_response :redirect
+    assert_match(/within 30 days/, flash[:alert])
+    assert pair.reload.needs_review?
+    patch transfer_url(pair), params: { transfer: { notes: "Compared statements" } }
+    assert_equal "Compared statements", pair.reload.notes
+    debit.reload.update!(date: date - 30)
+    get transfer_url(pair)
+    assert_select "#drawer form[action*='confirmed']"
+    patch transfer_url(pair), params: { transfer: { status: "confirmed" } }
+    assert pair.reload.confirmed?
+  end
+
   test "excludes disabled accounts from the new transfer form" do
     disabled_account = accounts(:depository)
     disabled_account.update!(status: "disabled")

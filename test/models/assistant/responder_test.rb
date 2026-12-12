@@ -43,6 +43,15 @@ class Assistant::ResponderTest < ActiveSupport::TestCase
     assert_equal [], Assistant::Responder.group_by_round([])
   end
 
+  test "cursor recovery never replays a request that has already streamed text" do
+    error = Provider::Openai::Error.new("Expired", failure_code: :previous_response_not_found)
+    @llm.expects(:chat_response).once.with do |*, streamer:, **|
+      streamer.call(Provider::LlmConcept::ChatStreamChunk.new(type: "output_text", data: "Partial", usage: nil))
+      true
+    end.returns(provider_error_response(error))
+    assert_raises(Provider::Openai::Error) { @responder.respond(previous_response_id: "expired") }
+  end
+
   test "default iteration cap is eight rounds" do
     assert_equal 8, Assistant::Responder::DEFAULT_MAX_TOOL_CALL_ITERATIONS
   end

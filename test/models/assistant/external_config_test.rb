@@ -65,14 +65,14 @@ class Assistant::ExternalConfigTest < ActiveSupport::TestCase
     chat = chats(:one)
 
     # Create enough messages to exceed the 20-message cap
-    25.times do |i|
+    messages = 25.times.map do |i|
       role_class = i.even? ? UserMessage : AssistantMessage
       role_class.create!(chat: chat, content: "msg #{i}", ai_model: "test")
     end
 
     with_env_overrides("EXTERNAL_ASSISTANT_URL" => "http://x", "EXTERNAL_ASSISTANT_TOKEN" => "t") do
       external = Assistant::External.new(chat)
-      messages = external.send(:build_conversation_messages)
+      messages = external.send(:build_conversation_messages, messages.last)
 
       assert_equal 20, messages.length
       # Last message should be the most recent one we created

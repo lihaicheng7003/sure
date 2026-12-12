@@ -9,6 +9,66 @@ class TransferTest < ActiveSupport::TestCase
     @inflow = transactions(:transfer_in)
   end
 
+  test "editing either leg uses the saved counterpart and the current transfer status" do
+    transfer = transfers(:one)
+    debit = @outflow.entry
+    credit = @inflow.entry
+    debit.update!(date: credit.date - 4)
+    assert_not debit.update(date: credit.date - 5)
+    assert debit.errors.of_kind?(:date, :outside_transfer_window)
+    assert_equal credit.date - 4, debit.reload.date
+
+    transfer.confirm!
+    credit.update!(date: debit.date + 30)
+    assert_not credit.update(date: debit.date + 31)
+    assert_equal debit.date + 30, credit.reload.date
+    assert transfer.reload.update(notes: "Verified")
+  end
+
+  test "matching reads a corrected leg date even if the candidate was already loaded" do
+    debit = create_transaction(account: accounts(:depository), amount: 25, date: Date.current)
+    credit = create_transaction(account: accounts(:credit_card), amount: -25, date: Date.current)
+    candidate = Transfer.new(inflow_transaction: credit.transaction, outflow_transaction: debit.transaction)
+    assert candidate.valid?
+    Entry.find(debit.id).update!(date: Date.current - 5)
+    assert_not candidate.save
+    assert candidate.errors.of_kind?(:base, :within_days)
+  end
+
+  test "legacy matches sharing a leg all constrain edits to its date" do
+    first = transfers(:one)
+    date = first.inflow_transaction.entry.date
+    first.outflow_transaction.entry.update!(date: date - 2)
+    other = create_transaction(account: first.from_account, amount: first.outflow_transaction.entry.amount, date: date + 2)
+    # Historical rows could share one leg through the composite unique index.
+    Transfer.insert!({ inflow_transaction_id: first.inflow_transaction_id, outflow_transaction_id: other.entryable_id })
+
+    credit = first.inflow_transaction.entry
+    [ date - 3, date + 3 ].each do |proposed|
+      assert_not credit.update(date: proposed)
+      assert credit.errors.of_kind?(:date, :outside_transfer_window)
+      assert_equal date, credit.reload.date
+    end
+    assert credit.update(date: date + 1)
+    Transfer.find_by!(outflow_transaction_id: other.entryable_id).reject!
+    first.confirm!
+    assert first.reload.confirmed?
+  end
+
+  test "a provider can correct both dates in stages and subsequent edits are validated again" do
+    transfers(:one).confirm!
+    debit = @outflow.entry
+    credit = @inflow.entry
+    corrected = credit.date - 40
+    [ debit, credit ].each do |entry|
+      entry.date = corrected
+      entry.save_provider_transaction!
+    end
+    assert transfers(:one).reload.valid?
+    assert_not debit.update(date: corrected - 31)
+    assert debit.errors.of_kind?(:date, :outside_transfer_window)
+  end
+
   test "transfer destroyed if either transaction is destroyed" do
     assert_difference [ "Transfer.count", "Transaction.count", "Entry.count" ], -1 do
       @outflow.entry.destroy

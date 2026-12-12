@@ -106,7 +106,7 @@ class Assistant::Function::UpdateBudget < Assistant::Function
     updated = []
     # Bootstrap and all writes share one transaction so a bad entry can't
     # leave a newly created (or half-updated) budget behind.
-    Budget.transaction do
+    Budget.transaction(requires_new: true) do
       budget = Budget.find_or_bootstrap(family, start_date: start_date, user: user)
 
       if attrs.key?(:budgeted_spending) && !attrs.key?(:expected_income) && budget.expected_income.nil?

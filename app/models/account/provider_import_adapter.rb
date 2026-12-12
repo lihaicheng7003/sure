@@ -230,83 +230,85 @@ class Account::ProviderImportAdapter
         financial_attributes.delete(:date) if entry.locked?(:date)
         financial_attributes.except!(:amount, :currency) if entry.locked?(:amount) || entry.locked?(:currency)
       end
-      entry.assign_attributes(financial_attributes)
+      entry.save_provider_transaction! do
+        entry.assign_attributes(financial_attributes)
 
-      # Use enrichment pattern to respect user overrides
-      entry.enrich_attribute(:name, name, source: source)
+        # Use enrichment pattern to respect user overrides
+        entry.enrich_attribute(:name, name, source: source)
 
-      # Enrich transaction-specific attributes
-      if category_id
-        entry.transaction.enrich_attribute(:category_id, category_id, source: source)
-      end
-
-      if merchant
-        entry.transaction.enrich_attribute(:merchant_id, merchant.id, source: source)
-      end
-
-      if notes.present? && entry.respond_to?(:enrich_attribute)
-        entry.enrich_attribute(:notes, notes, source: source)
-      end
-
-      # Persist extra provider metadata on the transaction (non-enriched; always merged)
-      apply_provider_extra(entry, extra, replace_extra_namespaces)
-
-      # Auto-detect investment activity labels for investment accounts
-      detected_label = investment_activity_label
-      if account.investment? && detected_label.nil? && entry.entryable.is_a?(Transaction)
-        detected_label = detect_activity_label(name, entry.amount)
-      end
-
-      # Determine the transaction kind. Activity-label and account-type classification
-      # take precedence; an explicit kind supplied by the provider is used as a fallback
-      # for the standard case. A provider such as Up flags internal transfers and
-      # round-ups (via relationships.transferAccount) and passes funds_movement, but a
-      # repayment imported onto a linked Loan/CreditCard account must stay
-      # loan_payment/cc_payment (a budgeted expense) rather than being reclassified, so
-      # the account-type branches below win over the provider hint.
-      auto_kind = nil
-      auto_category = nil
-      if Transaction::INTERNAL_MOVEMENT_LABELS.include?(detected_label)
-        auto_kind = "funds_movement"
-      elsif detected_label == "Contribution" && (account.investment? || account.crypto?)
-        # Some providers (SnapTrade for Wealthsimple cash accounts) label every
-        # deposit on a bank account CONTRIBUTION. There it is salary or another
-        # inflow, not money moving into an investment, so it keeps its own kind.
-        auto_kind = "investment_contribution"
-        auto_category = account.family.investment_contributions_category
-      elsif account.accountable_type == "Loan" && entry.amount.negative?
-        auto_kind = "loan_payment"
-      end
-      auto_kind ||= kind.presence
-
-      # Set investment activity label, kind, and category if detected
-      if entry.entryable.is_a?(Transaction)
-        if detected_label.present? && entry.transaction.investment_activity_label.blank?
-          entry.transaction.assign_attributes(investment_activity_label: detected_label)
+        # Enrich transaction-specific attributes
+        if category_id
+          entry.transaction.enrich_attribute(:category_id, category_id, source: source)
         end
 
-        # A leg that is already matched to a Transfer takes its kind from the
-        # transfer, not from this row. Re-classifying it here, e.g. a negative
-        # amount on a Loan turning the matched inflow back into loan_payment,
-        # makes budgets and reports count the same payment as an expense on
-        # both legs. Deriving it from the transfer also repairs legs an earlier
-        # sync already overwrote. An unconfirmed auto-match gets its kinds only
-        # in Transfer#confirm!, so until then the leg keeps its own kind.
-        if auto_kind.present?
-          transfer = matched_transfer_for(entry)
-          transfer = nil if transfer&.pending?
-          entry.transaction.assign_attributes(kind: transfer ? transfer.kind_for_leg(entry.transaction) : auto_kind)
+        if merchant
+          entry.transaction.enrich_attribute(:merchant_id, merchant.id, source: source)
         end
 
-        # Only while the leg is a contribution: a matched transfer can make it
-        # a plain transfer above, which carries no category.
-        if auto_category.present? && entry.transaction.category_id.blank? && entry.transaction.kind == "investment_contribution"
-          entry.transaction.assign_attributes(category: auto_category)
+        if notes.present? && entry.respond_to?(:enrich_attribute)
+          entry.enrich_attribute(:notes, notes, source: source)
+        end
+
+        # Persist extra provider metadata on the transaction (non-enriched; always merged)
+        apply_provider_extra(entry, extra, replace_extra_namespaces)
+
+        # Auto-detect investment activity labels for investment accounts
+        detected_label = investment_activity_label
+        if account.investment? && detected_label.nil? && entry.entryable.is_a?(Transaction)
+          detected_label = detect_activity_label(name, entry.amount)
+        end
+
+        # Determine the transaction kind. Activity-label and account-type classification
+        # take precedence; an explicit kind supplied by the provider is used as a fallback
+        # for the standard case. A provider such as Up flags internal transfers and
+        # round-ups (via relationships.transferAccount) and passes funds_movement, but a
+        # repayment imported onto a linked Loan/CreditCard account must stay
+        # loan_payment/cc_payment (a budgeted expense) rather than being reclassified, so
+        # the account-type branches below win over the provider hint.
+        auto_kind = nil
+        auto_category = nil
+        if Transaction::INTERNAL_MOVEMENT_LABELS.include?(detected_label)
+          auto_kind = "funds_movement"
+        elsif detected_label == "Contribution" && (account.investment? || account.crypto?)
+          # Some providers (SnapTrade for Wealthsimple cash accounts) label every
+          # deposit on a bank account CONTRIBUTION. There it is salary or another
+          # inflow, not money moving into an investment, so it keeps its own kind.
+          auto_kind = "investment_contribution"
+          auto_category = account.family.investment_contributions_category
+        elsif account.accountable_type == "Loan" && entry.amount.negative?
+          auto_kind = "loan_payment"
+        end
+        auto_kind ||= kind.presence
+
+        # Set investment activity label, kind, and category if detected
+        if entry.entryable.is_a?(Transaction)
+          if detected_label.present? && entry.transaction.investment_activity_label.blank?
+            entry.transaction.assign_attributes(investment_activity_label: detected_label)
+          end
+
+          # A leg that is already matched to a Transfer takes its kind from the
+          # transfer, not from this row. Re-classifying it here, e.g. a negative
+          # amount on a Loan turning the matched inflow back into loan_payment,
+          # makes budgets and reports count the same payment as an expense on
+          # both legs. Deriving it from the transfer also repairs legs an earlier
+          # sync already overwrote. An unconfirmed auto-match gets its kinds only
+          # in Transfer#confirm!, so until then the leg keeps its own kind.
+          if auto_kind.present?
+            transfer = matched_transfer_for(entry)
+            if transfer&.confirmed?
+              entry.transaction.kind = transfer.kind_for_leg(entry.transaction)
+            elsif !transfer&.needs_review? || !entry.transaction.locked?(:kind)
+              entry.transaction.kind = auto_kind
+            end
+          end
+
+          # Only while the leg is a contribution: a matched transfer can make it
+          # a plain transfer above, which carries no category.
+          if auto_category.present? && entry.transaction.category_id.blank? && entry.transaction.kind == "investment_contribution"
+            entry.transaction.assign_attributes(category: auto_category)
+          end
         end
       end
-
-      entry.save!
-      entry.transaction.save! if entry.transaction.changed?
 
       # Auto-resolve any open Goal pledges on this account whose tolerance
       # window matches the posted transaction. Idempotent via the partial-unique

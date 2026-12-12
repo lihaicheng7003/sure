@@ -15,13 +15,13 @@ class Assistant::Function::ReviewTransfer < Assistant::Function
 
     def description
       <<~INSTRUCTIONS
-        Confirms or rejects a transfer that Sure auto-matched and the user has
-        not reviewed yet (status "pending" in get_transfer_match_candidates).
+        Confirms or rejects a suggested transfer (status "pending") or a transfer
+        flagged after a bank correction (status "needs_review").
 
         confirm keeps the match. reject unlinks the two transactions and stops
         auto-match from suggesting that pairing again.
 
-        Only pending transfers can be reviewed. Both accounts must be writable.
+        Both accounts must be writable. Confirmation checks the current amounts and dates.
       INSTRUCTIONS
     end
   end
@@ -52,7 +52,7 @@ class Assistant::Function::ReviewTransfer < Assistant::Function
 
     transfer = find_transfer(params["transfer_id"])
     return error("not_found", "No transfer with id '#{params["transfer_id"]}' between accounts you can write to.") unless transfer
-    return error("not_pending", "Only pending auto-matched transfers can be reviewed; this one is #{transfer.status}.") unless transfer.pending?
+    return error("not_pending", "The transfer is already confirmed.") if transfer.confirmed?
 
     snapshot = {
       transfer_id: transfer.id,
@@ -63,7 +63,7 @@ class Assistant::Function::ReviewTransfer < Assistant::Function
     # Lock and recheck, so of two concurrent reviews only the first one acts:
     # otherwise a reject could destroy a transfer another call just confirmed.
     reviewed = transfer.with_lock do
-      next false unless transfer.pending?
+      next false if transfer.confirmed?
 
       params["action"] == "confirm" ? transfer.confirm! : transfer.reject!
       true
@@ -82,6 +82,9 @@ class Assistant::Function::ReviewTransfer < Assistant::Function
     else
       { success: true, action: "rejected", transfer: snapshot }
     end
+  rescue ActiveRecord::RecordInvalid => e
+    raise unless e.record == transfer
+    error("invalid_transfer", e.record.errors.full_messages.to_sentence)
   end
 
   private

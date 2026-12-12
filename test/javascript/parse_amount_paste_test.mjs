@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 
-// The parser resolves "utils/parse_locale_float" through the importmap, which
+// The parser resolves its calculator helper through the importmap, which
 // Node has no equivalent of, so the specifier is rewritten to a file URL and
 // the module is imported as written. These cases therefore run the shipped
 // parser rather than a copy of it that could drift.
@@ -10,18 +10,12 @@ const SOURCE_URL = new URL(
   "../../app/javascript/utils/parse_amount_paste.js",
   import.meta.url,
 )
-const PARSE_LOCALE_FLOAT_URL = new URL(
-  "../../app/javascript/utils/parse_locale_float.js",
-  import.meta.url,
-)
-
 const EVALUATE_AMOUNT_EXPRESSION_URL = new URL(
   "../../app/javascript/utils/evaluate_amount_expression.js",
   import.meta.url,
 )
 
 const source = (await readFile(SOURCE_URL, "utf8"))
-  .replace('"utils/parse_locale_float"', JSON.stringify(PARSE_LOCALE_FLOAT_URL.href))
   .replace(
     '"utils/evaluate_amount_expression"',
     JSON.stringify(EVALUATE_AMOUNT_EXPRESSION_URL.href),
@@ -231,6 +225,15 @@ describe("parseAmountPaste", () => {
   })
 
   describe("rejects multi-cell pastes rather than joining them", () => {
+    it("rejects adjacent prices and malformed groups without joining their digits", () => {
+      for (const text of ["12 34", "1.2.3,45", "1,2,345", "1,23 4.50"]) {
+        assert.equal(parseAmountPaste(text), null, text)
+      }
+      assert.equal(parseAmountPaste("1.234.567"), 1234567)
+      assert.equal(parseAmountPaste("12,34,567.89"), 1234567.89)
+      assert.equal(parseAmountPaste("1\u202f234\u202f567,89"), 1234567.89)
+    })
+
     it('rejects "100\\t200"', () => {
       assert.equal(parseAmountPaste("100\t200"), null)
     })
@@ -254,6 +257,16 @@ describe("parseAmountPaste", () => {
     // must not turn "1,500" into 1.5 (PYG's separator is ",").
     const pyg = { separator: ",", precision: 0 }
     const jpy = { separator: ".", precision: 0 }
+
+    it("preserves localized grouping without turning a historical fractional estimate into thousands", () => {
+      const exact = { precision: 0, exactMaximum: "999999999999999.99999999" }
+      for (const parse of [parseAmountPaste, evaluateAmountExpression]) {
+        assert.equal(parse("1.234", { ...exact, delimiter: "," }), null)
+        assert.equal(parse("1,234", { ...exact, delimiter: "," }), 1234)
+        assert.equal(parse("1,234", { ...exact, delimiter: "." }), null)
+        assert.equal(parse("1.234", { ...exact, delimiter: "." }), 1234)
+      }
+    })
 
     it('parses "150.000.000" as 150000000', () => {
       assert.equal(parseAmountPaste("150.000.000", pyg), 150000000)

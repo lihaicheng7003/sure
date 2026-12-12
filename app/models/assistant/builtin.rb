@@ -18,7 +18,12 @@ class Assistant::Builtin < Assistant::Base
   end
 
   def respond_to(message, assistant_message: nil)
-    assistant_message ||= AssistantMessage.new(chat: chat, content: "", ai_model: message.ai_model)
+    assistant_message ||= AssistantMessage.new(chat: chat, reply_to: message, content: "", ai_model: message.ai_model, status: :pending)
+
+    approved = Assistant::TransactionConfirmation.approved_calls(message, chat.user)
+    return apply_confirmed_transactions(message, assistant_message, approved) if approved.any?
+
+    call_count = assistant_message.tool_calls.count
 
     llm_provider = get_model_provider(message.ai_model)
     unless llm_provider
@@ -28,27 +33,32 @@ class Assistant::Builtin < Assistant::Base
     responder = Assistant::Responder.new(
       message: message,
       instructions: instructions,
-      function_tool_caller: function_tool_caller(message),
-      llm: llm_provider
+      function_tool_caller: function_tool_caller(message, llm_provider),
+      llm: llm_provider,
+      around_tool_round: ->(&work) {
+        assistant_message.with_active_response(expected_calls: call_count) do
+          chat.check_assistant_consent!
+          assistant_message.save! if assistant_message.new_record?
+          work.call
+        end
+      }
     )
 
-    latest_response_id = chat.latest_assistant_response_id
     proposals = []
+    completion = {}
+
+    responder.on(:before_step) do
+      assistant_message.with_active_response(expected_calls: call_count) { chat.check_assistant_consent! }
+    end
 
     responder.on(:output_text) do |text|
-      if assistant_message.content.blank?
-        Chat.transaction do
-          assistant_message.append_text!(text)
-          chat.update_latest_response!(latest_response_id)
-        end
-      else
-        assistant_message.append_text!(text)
-      end
+      raise Chat::ResponseCancelled unless assistant_message.append_text!(text, expected_calls: call_count)
     end
 
     responder.on(:response) do |data|
       if data[:function_tool_calls].present?
         assistant_message.tool_calls.concat(data[:function_tool_calls])
+        call_count += data[:function_tool_calls].size
         proposals.concat(Assistant::TransactionConfirmation.proposals(data[:function_tool_calls]))
         if data.key?(:assistant_content) || data.key?(:reasoning_content)
           assistant_message.tool_call_rounds += [ {
@@ -56,55 +66,103 @@ class Assistant::Builtin < Assistant::Base
             "assistant_content" => data[:assistant_content],
             "reasoning_content" => data[:reasoning_content]
           }.compact ]
-          assistant_message.save! if assistant_message.persisted?
+          assistant_message.save!
         end
-        latest_response_id = data[:id]
       else
-        if data.key?(:reasoning_content)
-          assistant_message.tool_call_rounds += [ {
+        if data.key?(:reasoning_content) || data.key?(:next_pages)
+          completion[:tool_call_rounds] = assistant_message.tool_call_rounds + [ {
             "call_ids" => [],
-            "reasoning_content" => data[:reasoning_content]
-          } ]
-          assistant_message.save! if assistant_message.persisted?
+            "reasoning_content" => data[:reasoning_content],
+            "next_pages" => data[:next_pages]
+          }.compact ]
         end
-        chat.update_latest_response!(data[:id])
+        completion[:provider_id] = data[:id] if native_responses?(llm_provider)
       end
     end
 
-    responder.respond(previous_response_id: latest_response_id)
-    append_proposals(assistant_message, proposals)
+    responder.respond(previous_response_id: previous_response_id(message, llm_provider))
+    finish_response(assistant_message, proposals, completion.merge(expected_calls: call_count))
+  rescue AssistantMessage::ConcurrentDelivery
+    nil
+  rescue Chat::ResponseCancelled => e
+    assistant_message&.discard_partial_response! unless recover_successful_writes!(assistant_message, e)
   rescue => e
-    recovered = recover_successful_writes!(assistant_message, e)
-    return if append_proposals(assistant_message, proposals) || recovered
+    return if recover_successful_writes!(assistant_message, e)
+    return finish_response(assistant_message, proposals, { expected_calls: call_count }) if proposals.present?
 
-    if assistant_message&.persisted?
-      if assistant_message.content.blank?
-        assistant_message.destroy
-      else
-        # Demote partially-streamed turns to `failed` so the responder's history builders (`#openai_messages_payload`, `#chat_message_records`) exclude them.
-        assistant_message.update_columns(status: "failed")
-      end
-    end
-    chat.add_error(e)
+    return if assistant_message&.persisted? && !assistant_message.discard_partial_response!
+    chat.add_error(e, source_message: message)
   end
 
   private
 
     attr_reader :functions
 
-    def append_proposals(assistant_message, proposals)
-      return false if proposals.blank?
-
-      review = Assistant::TransactionConfirmation.review(proposals)
-      return true if assistant_message.content.to_s.end_with?(review)
-
-      assistant_message.append_text!(assistant_message.content.present? ? "\n\n#{review}" : review)
+    def apply_confirmed_transactions(message, reply, approved)
+      reply.with_active_response(expected_calls: 0) do
+        chat.check_assistant_consent!
+        reply.save! if reply.new_record?
+        available = functions.map { |fn| fn.new(chat.user, context: { source_message: message, approved_calls: approved }) }
+        caller = Assistant::FunctionToolCaller.new(available)
+        calls = approved.map do |proposal|
+          args = JSON.parse(ToolCall::Function.serialize_arguments(proposal.function_arguments)).merge("confirmed" => true)
+          key = proposal.function_result.dig("transaction_proposal", "key")
+          args["idempotency_key"] = key if key
+          id = "call_#{proposal.id.delete('-')}"
+          request = Provider::LlmConcept::ChatFunctionRequest.new(id: id, call_id: id, function_name: proposal.function_name, function_args: args.to_json)
+          call = nil
+          # A rejected item must leave no changes, including when its tool
+          # converts a validation exception into an error result.
+          ApplicationRecord.transaction(requires_new: true) do
+            call = caller.fulfill_requests([ request ]).sole
+            raise ActiveRecord::Rollback unless call.function_result["success"] == true
+          end
+          call
+        end
+        reply.tool_calls.concat(calls)
+        reply.update!(content: reply.write_receipt_text(calls), status: :complete, provider_id: nil)
+      end
     end
 
-    def function_tool_caller(message)
-      Assistant::FunctionToolCaller.new(
-        functions.map { |fn| fn.new(chat.user, context: { source_message: message }) }
-      )
+    def native_responses?(provider)
+      provider.respond_to?(:supports_responses_endpoint?) && provider.supports_responses_endpoint?
+    end
+
+    def previous_response_id(message, provider)
+      return unless native_responses?(provider)
+
+      history = chat.history_before(message)
+      previous = history.last
+      return unless previous.is_a?(AssistantMessage) && previous.ai_model == message.ai_model
+      return if previous.provider_id.blank?
+
+      # Concurrent answers can form separate remote chains. Replay the
+      # visible transcript if another answer arrived after that chain began.
+      if previous.reply_to && history.where(type: "AssistantMessage").where.not(id: previous.id)
+          .where("updated_at > ?", previous.reply_to.created_at).exists?
+        return
+      end
+      previous.provider_id
+    end
+
+    def finish_response(assistant_message, proposals, attributes)
+      if proposals.present?
+        review = Assistant::TransactionConfirmation.review(proposals)
+        unless assistant_message.content.to_s.end_with?(review)
+          attributes[:content] = [ assistant_message.content.presence, review ].compact.join("\n\n")
+        end
+      end
+      assistant_message.complete_response!(**attributes)
+    rescue Chat::ResponseCancelled, AssistantMessage::ConcurrentDelivery
+      false
+    end
+
+    def function_tool_caller(message, provider)
+      available = functions.map { |fn| fn.new(chat.user, context: { source_message: message }) }
+      if available.any? && provider.is_a?(Provider::Openai)
+        available << Assistant::Function::SelectTool.new(available.map(&:name))
+      end
+      Assistant::FunctionToolCaller.new(available)
     end
 
     # A provider can reject the final, text-only follow-up after write tools
@@ -115,14 +173,8 @@ class Assistant::Builtin < Assistant::Base
     def recover_successful_writes!(assistant_message, error)
       return false unless assistant_message && !assistant_message.destroyed?
 
-      completed_writes = assistant_message.tool_calls.select do |tool_call|
-        Assistant::TransactionConfirmation::TOOLS.include?(tool_call.function_name) &&
-          tool_result(tool_call)["success"] == true
-      end
-      return false if completed_writes.empty?
-
-      return false unless assistant_message.append_text!(write_recovery_message(completed_writes))
-      chat.clear_error if chat.error.present?
+      completed_writes = assistant_message.restore_write_receipt!
+      return false if completed_writes.blank?
       capture_write_recovery!(assistant_message, error, completed_writes)
       true
     rescue => recovery_error
@@ -130,35 +182,6 @@ class Assistant::Builtin < Assistant::Base
         "Could not recover assistant write receipt: #{recovery_error.class}: #{recovery_error.message}"
       )
       false
-    end
-
-    def write_recovery_message(tool_calls)
-      locale = chat.user.locale.presence || I18n.default_locale
-
-      I18n.with_locale(locale) do
-        lines = tool_calls.map do |tool_call|
-          result = tool_result(tool_call)
-          transaction = result.fetch("transaction", {})
-          label = transaction["name"].presence || transaction["id"].presence || tool_call.function_name
-          label = "#{I18n.t("chat.write_recovery.deleted")} · #{label}" if tool_call.function_name == "delete_transaction"
-          amount = transaction["amount_formatted"].presence
-          account = transaction.dig("account", "name").presence
-          details = [ amount, account ].compact.join(" · ")
-          "- #{label}#{details.present? ? "（#{details}）" : ""}"
-        end
-
-        [
-          I18n.t("chat.write_recovery.completed", count: tool_calls.size),
-          "",
-          *lines,
-          "",
-          I18n.t("chat.write_recovery.provider_summary_failed")
-        ].join("\n")
-      end
-    end
-
-    def tool_result(tool_call)
-      tool_call.function_result.to_h.stringify_keys
     end
 
     def capture_write_recovery!(assistant_message, error, tool_calls)
@@ -170,7 +193,7 @@ class Assistant::Builtin < Assistant::Base
         metadata: {
           chat_id: chat.id,
           message_id: assistant_message.id,
-          tool_names: tool_calls.map(&:function_name),
+          tool_names: tool_calls.map(&:name),
           error_class: error.class.name,
           error_message: error.message
         },

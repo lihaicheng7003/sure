@@ -418,6 +418,32 @@ class TransactionCalendarTest < ApplicationSystemTestCase
     assert_selector "#total-expense", exact_text: "$0.00"
   end
 
+  test "a one-sided transfer editor shows the saved date on rejection and clears the error on correction" do
+    transfer = transfers(:one)
+    transfer.confirm!
+    debit = transfer.outflow_transaction.entry
+    date = transfer.inflow_transaction.entry.date
+    account_shares(:credit_card_shared_with_member).destroy!
+    visit calendar_transactions_path(month: debit.date.strftime("%Y-%m"), q: { account_ids: [ debit.account_id ], search: debit.name })
+    find("#transaction-calendar-days a:has(time[datetime='#{debit.date.iso8601}'])").click
+    within("#drawer") { click_link debit.name }
+    within "#drawer" do
+      find_field("Date").set(date - 31)
+      assert_selector "[role=alert]", text: "within 30 days"
+      assert_selector "#header_entry_#{debit.id}", text: I18n.l(debit.date, format: :long)
+      assert_field "Date", with: debit.date.iso8601
+      name = find_field("Name")
+      name.set("Renamed transfer leg")
+      name.send_keys(:tab)
+      assert_no_selector "[role=alert]", text: "within 30 days"
+      assert_field "Date", with: debit.date.iso8601
+      find_field("Date").set(date - 30)
+      assert_no_selector "[role=alert]", text: "within 30 days"
+      assert_selector "#header_entry_#{debit.id}", text: I18n.l(date - 30, format: :long)
+    end
+    assert_equal date - 30, debit.reload.date
+  end
+
   private
     def add(name, date, amount, account: @account)
       account.entries.create!(name: name, date: date, amount: amount, currency: "USD", entryable: Transaction.new)

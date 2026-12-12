@@ -126,7 +126,7 @@ module Family::AutoTransferMatchable
     # Transaction#transfer_match_candidates, which calls transfer_match_candidates
     # directly without this restriction, so a user can still find and confirm a
     # real cross-currency transfer that happens to involve a manual account.
-    candidates_scope = transfer_match_candidates(
+    filters = {
       account_id: account&.id,
       include_rejected: false,
       exchange_rate_tolerance:,
@@ -144,16 +144,22 @@ module Family::AutoTransferMatchable
       # categorize only one side. Exact same-currency pairs, and pairs on a route
       # the user has confirmed before, are not affected.
       require_compatible_categories: true
-    )
+    }
 
-    # Track which transactions we've already matched to avoid duplicates
-    used_transaction_ids = Set.new
+    candidates = transfer_match_candidates(**filters)
+    return if candidates.empty?
+
+    ids = candidates.flat_map { |candidate| [ candidate.inflow_transaction_id, candidate.outflow_transaction_id ] }.uniq
     created_transfers = []
 
     Transfer.transaction do
-      candidates_scope.each do |match|
-        next if used_transaction_ids.include?(match.inflow_transaction_id) ||
-               used_transaction_ids.include?(match.outflow_transaction_id)
+      # Account syncs can overlap. Lock their candidates in the same order, then
+      # recheck dates, amounts, exclusions and the other matching rules in one query.
+      available = Transfer.lock_legs(ids).to_set
+      Entry.where(entryable_type: "Transaction", entryable_id: available).order(:id).lock.pluck(:id)
+      current = Transfer.uncached { transfer_match_candidates(**filters, transaction_ids: available.to_a) }
+      current.each do |match|
+        next unless available.include?(match.inflow_transaction_id) && available.include?(match.outflow_transaction_id)
 
         # Skip this candidate when the transfer for this exact pair was not created
         # (a concurrent sync claimed one of the transactions for a different pairing).
@@ -163,8 +169,8 @@ module Family::AutoTransferMatchable
         next unless transfer
 
         created_transfers << transfer if transfer.previously_new_record?
-        used_transaction_ids << match.inflow_transaction_id
-        used_transaction_ids << match.outflow_transaction_id
+        available.delete(match.inflow_transaction_id)
+        available.delete(match.outflow_transaction_id)
       end
     end
 

@@ -1,0 +1,50 @@
+<% turbo_exempts_page_from_preview %>
+<div class="mx-auto max-w-2xl space-y-4">
+  <%= render DS::Link.new(text: t("purchase_pauses.title"), href: purchase_pauses_path, icon: "arrow-left", variant: :ghost) %>
+  <%= render DS::Card.new(class: "gap-4") do %>
+    <div class="flex flex-wrap items-center gap-2">
+      <h1 class="privacy-sensitive break-words text-2xl font-semibold text-primary"><%= @pause.name %></h1>
+      <%= render DS::Pill.new(label: t("purchase_pauses.states.#{@pause.status}"), tone: :gray) %>
+    </div>
+    <%= render "shared/form_errors", model: @pause if @pause.errors.any? %>
+    <dl class="space-y-2">
+      <%= render DS::DetailRow.new(label: t("purchase_pauses.fields.estimated_amount"), value: purchase_pause_amount(@pause.estimated_amount_money), value_class: "privacy-sensitive") %>
+      <% if @pause.reason.present? %>
+        <%= render DS::DetailRow.new(label: t("purchase_pauses.fields.reason"), value: @pause.reason, value_class: "privacy-sensitive whitespace-pre-line") %>
+      <% end %>
+      <% if @pause.cooling? %>
+        <%= render DS::DetailRow.new(label: t("purchase_pauses.fields.review_on"), value: l(@pause.review_on, format: :long)) %>
+      <% elsif @pause.declined? %>
+        <%= render DS::DetailRow.new(label: t(".reward_date"), value: l(@pause.declined_on, format: :long)) %>
+      <% end %>
+    </dl>
+    <% if @pause.cooling? && @pause.ready_to_decide? %>
+      <p class="text-sm text-primary"><%= t(".questions") %></p>
+    <% end %>
+    <div class="flex flex-wrap gap-2">
+      <% if @pause.cooling? %>
+        <%= render DS::Link.new(text: t("purchase_pauses.edit.title"), href: edit_purchase_pause_path(@pause), variant: :secondary) %>
+      <% end %>
+      <% if @pause.ready_to_decide? %>
+        <%= purchase_pause_button(@pause, "decline", variant: :primary) unless @pause.declined? %>
+        <%= purchase_pause_button(@pause, "plan") unless @pause.planned? %>
+      <% end %>
+      <% if @pause.purchased? %>
+        <% if @linked_expense %>
+          <%= purchase_pause_link(@linked_expense.name, href: transaction_path(@linked_expense), frame: "drawer", icon: "receipt", variant: :secondary, data: { turbo_prefetch: false }) %>
+        <% end %>
+        <%= render DS::Link.new(text: t(@linked_expense ? ".change_expense" : ".link_expense"), href: expenses_purchase_pause_path(@pause), variant: :secondary) %>
+      <% else %>
+        <%= purchase_pause_button(@pause, "purchase") %>
+      <% end %>
+    </div>
+    <%= render DS::Disclosure.new(title: t(@pause.cooling? ? ".postpone" : ".reopen")) do %>
+      <%= styled_form_with model: @pause, class: "space-y-3" do |f| %>
+        <%= f.hidden_field :decision, value: "postpone" %>
+        <%= f.hidden_field :lock_version %>
+        <%= f.date_field :review_on, label: t(".next_review"), value: @pause.suggested_review_on, min: @pause.earliest_next_review_on, required: true %>
+        <%= f.submit t(".save_date") %>
+      <% end %>
+    <% end %>
+  <% end %>
+</div>

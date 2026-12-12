@@ -38,13 +38,15 @@ class Holding < ApplicationRecord
     security.name || ticker
   end
 
-  def weight
+  def weight(unconvertible: amount)
     return nil unless amount
     return 0 if amount.zero?
 
     # Never divide by less than the holdings (this one included), so negative
     # cash cannot push a weight past 100%. As InvestmentStatement#weight_denominator.
-    value = amount_in_account_currency
+    value = amount_in_account_currency(unconvertible: unconvertible)
+    return unless value
+
     denominator = [ account.balance, account.current_holdings_total, value ].max
     denominator.positive? ? value / denominator * 100 : 1
   end

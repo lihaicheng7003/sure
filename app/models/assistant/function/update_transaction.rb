@@ -17,8 +17,8 @@ class Assistant::Function::UpdateTransaction < Assistant::Function
         tags. It will not edit split child transactions directly.
 
         In built-in chat, call with confirmed false to display the proposed changes.
-        Repeat the same changes with confirmed true only after the user approves.
-        External clients must present the changes and obtain confirmation first.
+        Sure applies the displayed changes when the user confirms. External clients
+        must present the changes and obtain confirmation before calling with confirmed true.
       INSTRUCTIONS
     end
   end

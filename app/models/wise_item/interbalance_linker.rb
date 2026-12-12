@@ -188,13 +188,17 @@ class WiseItem::InterbalanceLinker
       pair = pair.first
 
       return repair_kinds(pair, inflow_txn, outflow_txn) if pair&.confirmed?
+      if pair&.needs_review?
+        owned = self.class.system_link?(pair, item_account_ids) || self.class.send_link?(pair)
+        return :kept_for_review unless owned && pair.ready_to_confirm?
+      end
 
       # A leg the user confirmed against another transaction is their call,
       # but not a link this linker made to a copy of the other leg that
       # routing by currency has since replaced (#linked_to_copy?), or one it
       # made the wrong way round (#reversed_link?).
       leg_ids = [ inflow_txn.id, outflow_txn.id ]
-      stale, confirmed = others.select(&:confirmed?).partition do |transfer|
+      stale, confirmed = others.reject(&:pending?).partition do |transfer|
         reversed_link?(transfer, inflow_txn, outflow_txn) ||
           (linked_to_copy?(transfer, leg_ids) && self.class.system_link?(transfer, item_account_ids))
       end
@@ -308,7 +312,7 @@ class WiseItem::InterbalanceLinker
 
     def log_outcome
       counts = stats.slice(:linked, :repaired, :replaced_suggestions, :replaced_stale_links, :discarded_suggestions, :already_linked,
-                           :kept_confirmed_elsewhere, :kept_link_to_copy, :rejected, :ambiguous, :failed)
+                           :kept_confirmed_elsewhere, :kept_link_to_copy, :kept_for_review, :rejected, :ambiguous, :failed)
       message = "WiseItem::InterbalanceLinker - #{counts.map { |key, count| "#{key}: #{count}" }.join(", ").presence || "nothing to link"}"
       Rails.logger.public_send(@problems.any? ? :warn : :info, message)
 

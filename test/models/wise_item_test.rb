@@ -356,6 +356,26 @@ class WiseItemTest < ActiveSupport::TestCase
     assert_not WiseItem::InterbalanceLinker.relinks?(linked)
   end
 
+  test "two staged posting corrections restore a feed-owned link and leave an annotated link for review" do
+    inflow, outflow = book(jar_deposit("5502", "100 EUR"), @jar_account, @standard_account)
+    @wise_item.link_jar_transfers!
+    pair = Transfer.find_by!(inflow_transaction_id: inflow.entryable_id)
+    [ nil, "Reviewed with my bank" ].each do |note|
+      pair.update!(notes: note)
+      corrected = inflow.reload.date - 45
+      outflow.date = corrected
+      outflow.save_provider_transaction!
+      @wise_item.link_jar_transfers!
+      assert pair.reload.needs_review?
+      inflow.date = corrected
+      inflow.save_provider_transaction!
+      @wise_item.link_jar_transfers!
+      assert_equal(note ? "needs_review" : "confirmed", pair.reload.status)
+    end
+    assert_equal "Reviewed with my bank", pair.notes
+    assert pair.ready_to_confirm?
+  end
+
   # A transfer from the GBP balance into the euro balance's own account
   # details is in both statements under its reference: a debit on GBP and a
   # credit on EUR, linked as a transfer like a conversion. A refund credit

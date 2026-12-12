@@ -1,0 +1,17 @@
+<div class="mx-auto max-w-xl space-y-4">
+  <%= purchase_pause_link(@pause.name, href: purchase_pause_path(@pause), icon: "arrow-left", variant: :ghost) %>
+  <h1 class="text-2xl font-semibold text-primary"><%= t(".title") %></h1>
+  <%= render DS::Card.new do %>
+    <%= styled_form_with model: @pause, url: correct_estimate_purchase_pause_path(@pause), class: "space-y-4" do |f| %>
+      <% if @current_estimate %>
+        <%= render DS::Alert.new(title: t(".conflict"), variant: :warning, live: :alert) do %>
+          <p><%= t(".current_price") %> <strong class="privacy-sensitive"><%= purchase_pause_amount(@current_estimate) %></strong></p>
+        <% end %>
+      <% end %>
+      <%= render "shared/form_errors", model: @pause if @pause.errors.any? %>
+      <%= f.hidden_field :lock_version %>
+      <%= render "estimate_field", form: f %>
+      <%= f.submit t(@current_estimate ? ".confirm" : ".save") %>
+    <% end %>
+  <% end %>
+</div>

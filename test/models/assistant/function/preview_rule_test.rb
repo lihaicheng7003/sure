@@ -162,6 +162,7 @@ class Assistant::Function::PreviewRuleTest < ActiveSupport::TestCase
 
     assert_not result[:success]
     assert_equal "regex_timeout", result[:error]
+    assert_nil Assistant::WriteReceipt.from("preview_rule", result)
     assert_equal rule.id, result[:rule][:id]
     assert_nil result[:preview]
   end

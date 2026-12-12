@@ -28,8 +28,11 @@ zh-CN:
     new:
       title: 新建转账
     show:
+      review_required: 转账待复核
+      provider_review: 银行更正了流水，原转账配对已退回待复核。请核对两侧的金额和入账日期，重新符合配对条件后可确认转账。
+      review_entry: "查看%{account}的流水"
       delete: 移除转账
-      delete_subtitle: 此操作仅移除转账记录，不会删除底层交易数据。
+      delete_subtitle: 移除转账配对会同时删除这笔转账的备注和关联的手续费流水。两侧账户都会保留各自的原始流水。
       delete_title: 确认移除转账？
       details: 详情
       investment_contribution_title: 投资投入

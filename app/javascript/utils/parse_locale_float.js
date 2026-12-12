@@ -1,24 +1,19 @@
-// Parses a float from a string that may use either commas or dots as decimal separators.
-// Handles formats like "1,234.56" (English) and "1.234,56" (French/European).
+// Normalize "1,234.56" and "1.234,56" to decimal text without losing digits.
 //
 // When a `separator` hint is provided (e.g., from currency metadata), parsing is
 // deterministic. Without a hint, a heuristic detects the format from the string.
-export default function parseLocaleFloat(value, { separator } = {}) {
-  if (typeof value !== "string") return Number.parseFloat(value) || 0
-
+export function normalizeLocaleNumber(value, { separator } = {}) {
   const cleaned = value.replace(/\s/g, "")
 
   // Deterministic parsing when the currency's decimal separator is known
   if (separator === ",") {
-    return Number.parseFloat(cleaned.replace(/\./g, "").replace(",", ".")) || 0
+    return cleaned.replace(/\./g, "").replace(",", ".")
   }
   if (separator === ".") {
-    return Number.parseFloat(cleaned.replace(/,/g, "")) || 0
+    return cleaned.replace(/,/g, "")
   }
 
   // Heuristic: detect separator from the string when no hint is available.
-  // parseAmountPaste decides separately which pastes a hint should settle
-  // (AMBIGUOUS_SEPARATOR in parse_amount_paste.js).
   const lastComma = cleaned.lastIndexOf(",")
   const lastDot = cleaned.lastIndexOf(".")
 
@@ -27,13 +22,17 @@ export default function parseLocaleFloat(value, { separator } = {}) {
     // treat comma as a thousands separator (e.g., "1,234" → 1234, "12,345" → 12345)
     const digitsAfterComma = cleaned.length - lastComma - 1
     if (lastDot === -1 && digitsAfterComma === 3) {
-      return Number.parseFloat(cleaned.replace(/,/g, "")) || 0
+      return cleaned.replace(/,/g, "")
     }
 
     // Comma is the decimal separator (e.g., "1.234,56" or "256,54")
-    return Number.parseFloat(cleaned.replace(/\./g, "").replace(",", ".")) || 0
+    return cleaned.replace(/\./g, "").replace(",", ".")
   }
 
   // Dot is the decimal separator (e.g., "1,234.56" or "256.54")
-  return Number.parseFloat(cleaned.replace(/,/g, "")) || 0
+  return cleaned.replace(/,/g, "")
+}
+
+export default function parseLocaleFloat(value, options) {
+  return Number.parseFloat(typeof value === "string" ? normalizeLocaleNumber(value, options) : value) || 0
 }

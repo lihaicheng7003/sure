@@ -65,8 +65,7 @@ class Assistant::External < Assistant::Base
   end
 
   def respond_to(message, assistant_message: nil)
-    response_completed = false
-    assistant_message ||= AssistantMessage.new(chat: chat, content: "", ai_model: "external-agent")
+    assistant_message ||= AssistantMessage.new(chat: chat, reply_to: message, content: "", ai_model: "external-agent", status: :pending)
 
     unless self.class.configured?
       raise Assistant::Error,
@@ -78,37 +77,33 @@ class Assistant::External < Assistant::Base
     end
 
     client = build_client
-    messages = build_conversation_messages
+    messages = build_conversation_messages(message)
 
     model = client.chat(
       messages: messages,
-      user: "sure-family-#{chat.user.family_id}"
+      user: "sure-family-#{chat.user.family_id}",
+      before_request: -> { assistant_message.with_active_response { chat.check_assistant_consent! } }
     ) do |text|
-      assistant_message.append_text!(text)
+      raise Chat::ResponseCancelled unless assistant_message.append_text!(text)
     end
 
     if assistant_message.content.blank?
       raise Assistant::Error, "External assistant returned an empty response."
     end
 
-    response_completed = true
-    assistant_message.update!(ai_model: model) if model.present?
+    assistant_message.complete_response!(ai_model: model.presence || assistant_message.ai_model)
+  rescue Chat::ResponseCancelled
+    assistant_message&.discard_partial_response!
   rescue Assistant::Error, ActiveRecord::ActiveRecordError => e
-    cleanup_partial_response(assistant_message) unless response_completed
-    chat.add_error(e)
+    return if assistant_message&.persisted? && !assistant_message.discard_partial_response!
+    chat.add_error(e, source_message: message)
   rescue => e
     Rails.logger.error("[Assistant::External] Unexpected error: #{e.class} - #{e.message}")
-    cleanup_partial_response(assistant_message) unless response_completed
-    chat.add_error(Assistant::Error.new("Something went wrong with the external assistant. Check server logs for details."))
+    return if assistant_message&.persisted? && !assistant_message.discard_partial_response!
+    chat.add_error(Assistant::Error.new("Something went wrong with the external assistant. Check server logs for details."), source_message: message)
   end
 
   private
-
-    def cleanup_partial_response(assistant_message)
-      assistant_message&.destroy! if assistant_message&.persisted?
-    rescue ActiveRecord::ActiveRecordError => e
-      Rails.logger.warn("[Assistant::External] Failed to clean up partial response: #{e.message}")
-    end
 
     def build_client
       Assistant::External::Client.new(
@@ -120,8 +115,9 @@ class Assistant::External < Assistant::Base
       )
     end
 
-    def build_conversation_messages
-      chat.conversation_messages.where(status: "complete").ordered.last(MAX_CONVERSATION_MESSAGES).map do |msg|
+    def build_conversation_messages(message)
+      history = chat.history_before(message).last(MAX_CONVERSATION_MESSAGES - 1)
+      (history << message).map do |msg|
         { role: msg.role, content: msg.content }
       end
     end

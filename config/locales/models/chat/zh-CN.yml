@@ -27,10 +27,39 @@ zh-CN:
         new_merchant: "新商户"
         new_tags: "新标签"
     write_recovery:
-      deleted: "已删除"
-      completed: 已成功完成 %{count} 笔交易操作：
+      unverified: 以下已确认项目缺少对应回执。请核对账本，仅重新提交尚未完成的项目。
+      failed_attempts: "以下项目未完成。请核对各项失败原因，仅重新提交需要处理的项目。"
+      already_applied: "已经应用 · %{record}"
+      actions:
+        create_transaction: "已创建交易"
+        update_transaction: "已更新交易"
+        delete_transaction: "已删除交易"
+        create_goal: "已创建储蓄目标"
+        import_bank_statement: "已创建待核对的对账单导入记录"
+        record_valuation: "已记录估值"
+        update_budget: "已更新预算"
+        create_tag: "已创建标签"
+        update_tag: "已更新标签"
+        create_category: "已创建分类"
+        update_category: "已更新分类"
+        delete_category: "已删除分类"
+        create_rule: "已保存规则"
+        update_rule: "已更新规则"
+        apply_rule: "已将规则加入执行队列"
+        match_transfer: "已匹配转账"
+        unmatch_transfer: "已解除转账匹配"
+        update_transfer: "已更新转账"
+        review_transfer: "已审核转账"
+        set_opening_balance: "已设置期初余额"
+        upload_account_statement: "已保存对账单"
+        create_bill: "已创建账单"
+        update_bill: "已更新账单"
+        record_bill_payment: "已记录账单付款"
+      completed: 已完成 %{count} 项操作。
       provider_summary_failed: AI 提供商未能生成最终总结；以上操作已经完成，请勿重试。
     errors:
+      output_limit: 模型回复已达到输出上限。请缩小提问范围，或调高模型的回复长度上限后重试。
+      context_window: 本次请求超过了模型的上下文窗口。请缩短提问、缩小数据范围，或在设置中调大与模型匹配的上下文窗口。
       rate_limited: AI 提供商当前已触发限流，请几分钟后再试。
       temporarily_unavailable: AI 提供商当前暂时不可用，请几分钟后再试。
       misconfigured: AI 提供商配置不正确，请联系您的管理员。

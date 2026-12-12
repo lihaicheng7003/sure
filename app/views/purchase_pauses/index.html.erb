@@ -1,0 +1,25 @@
+<div class="space-y-4">
+  <%= render "overview", summary: @summary %>
+  <%= render DS::SegmentedControl.new(aria_label: t(".filters")) do |control| %>
+    <% %w[all due month].each do |filter| %>
+      <% control.with_segment(t(".#{filter}"), active: @filter == filter, href: purchase_pauses_path(filter: filter)) %>
+    <% end %>
+  <% end %>
+  <% if @pauses.empty? %>
+    <%= render DS::EmptyState.new(icon: "shopping-bag", title: t(".empty_#{@filter}")) %>
+  <% else %>
+    <%= render DS::Table.new(rows: @pauses, label: t("purchase_pauses.title")) do |table| %>
+      <% table.with_column(t("purchase_pauses.fields.name")) do |pause| %>
+        <%= purchase_pause_link(pause.name, href: purchase_pause_path(pause), variant: :default) %>
+      <% end %>
+      <% table.with_column(t("purchase_pauses.fields.estimated_amount"), numeric: true, class: "privacy-sensitive") { |pause| purchase_pause_amount(pause.estimated_amount_money) } %>
+      <% table.with_column(t("purchase_pauses.fields.status")) { |pause| t("purchase_pauses.states.#{pause.status}") } %>
+      <% table.with_column(t(".date")) do |pause| %>
+        <% if pause.cooling? || pause.declined? %>
+          <%= l(pause.declined_on || pause.review_on) %>
+        <% end %>
+      <% end %>
+    <% end %>
+    <%= render "shared/pagination", pagy: @pagy if @pagy.pages > 1 %>
+  <% end %>
+</div>

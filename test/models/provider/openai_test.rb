@@ -918,6 +918,17 @@ class Provider::OpenaiTest < ActiveSupport::TestCase
     assert_kind_of Provider::Openai::Error, response.error
     assert_match(/Previous response not found/, response.error.message)
     assert_match(/previous_response_not_found/, response.error.message)
+    assert_equal :previous_response_not_found, response.error.failure_code
+  end
+
+  test "a structured HTTP error also identifies a rejected Responses cursor" do
+    responses = mock
+    @subject.stubs(:with_session_headers).returns(stub(responses: responses))
+    error = Faraday::BadRequestError.new("Bad request", { status: 400, body: { error: { code: "previous_response_not_found" } }.to_json })
+    responses.expects(:create).raises(error)
+    result = @subject.chat_response("Next", model: @subject_model, previous_response_id: "expired")
+    assert_not result.success?
+    assert_equal :previous_response_not_found, result.error.failure_code
   end
 
   test "streaming records the billed usage of a response.incomplete event" do
@@ -1003,6 +1014,58 @@ class Provider::OpenaiTest < ActiveSupport::TestCase
     assert_raises(ArgumentError) do
       config.build_input(prompt: "hi", messages: [ { role: "user", content: "old" } ])
     end
+  end
+
+  test "native responses replay visible text only when a turn has no usable cursor" do
+    previous = messages(:chat1_assistant_response)
+    responses = mock
+    @subject.stubs(:client).returns(stub(responses: responses))
+    inputs = []
+    responses.expects(:create).twice.with do |parameters:|
+      inputs << parameters[:input]
+      true
+    end.returns({ "id" => "resp_1", "model" => @subject_model, "output" => [] })
+
+    [ nil, "resp_prior" ].each do |cursor|
+      assert @subject.chat_response("Next", model: @subject_model, conversation_history: [ previous ], previous_response_id: cursor).success?
+    end
+
+    prompt = { role: "user", content: "Next" }
+    assert_equal [ { role: "assistant", content: previous.content }, prompt ], inputs.first
+    assert_equal [ prompt ], inputs.last
+  end
+
+  test "native replay restores observed tool rounds and ungrouped legacy results without duplicating the preamble" do
+    previous = messages(:chat1_assistant_response)
+    previous.update!(content: "Checking.Confirmed.", tool_call_rounds: [
+      { "call_ids" => %w[b a], "assistant_content" => "Checking.", "reasoning_content" => "private reasoning" },
+      { "call_ids" => [], "reasoning_content" => "private conclusion" }
+    ])
+    %w[a b legacy].each do |id|
+      previous.tool_calls.create!(type: "ToolCall::Function", provider_id: id, provider_call_id: id,
+        function_name: "get_accounts", function_arguments: { id: id }, function_result: { amount: id })
+    end
+    responses = mock
+    @subject.stubs(:client).returns(stub(responses: responses))
+    inputs = []
+    responses.expects(:create).times(3).with do |parameters:|
+      inputs << parameters[:input]
+      true
+    end.returns({ "id" => "resp", "model" => @subject_model, "output" => [] })
+
+    [ [ nil, [] ], [ "valid", [] ], [ "latest", [ { call_id: "new", output: "42" } ] ] ].each do |cursor, results|
+      assert @subject.chat_response("Next", model: @subject_model, conversation_history: [ previous ], previous_response_id: cursor, function_results: results).success?
+    end
+
+    replay = inputs.first
+    assert_equal %w[Checking. Confirmed. Next], replay.filter_map { |item| item[:content] }
+    assert_equal %w[b a b a legacy legacy], replay.filter_map { |item| item[:call_id] }
+    assert_equal %w[function_call function_call function_call_output function_call_output function_call function_call_output], replay.filter_map { |item| item[:type] }
+    assert_equal({ id: "b" }.to_json, replay[1][:arguments])
+    assert_equal({ amount: "b" }.to_json, replay[3][:output])
+    assert_not_includes replay.to_json, "private reasoning"
+    assert_equal [ { role: "user", content: "Next" } ], inputs[1]
+    assert_equal [ "new" ], inputs.last.filter_map { |item| item[:call_id] }
   end
 
   test "generic chat path omits tool message name and sends string arguments" do

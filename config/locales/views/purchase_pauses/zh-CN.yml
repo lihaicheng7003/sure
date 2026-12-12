@@ -1,0 +1,95 @@
+zh-CN:
+  purchase_pauses:
+    title: 消费冷静期
+    fields:
+      name: 想买什么
+      estimated_amount: 预计到手价
+      excess_precision: 请输入所选币种支持的小数位数。
+      reason: 当时为什么想买（选填）
+      review_on: 复核日期
+      status: 当前决定
+    states:
+      cooling: 冷静中
+      planned: 计划购买
+      declined: 已放弃
+      purchased: 已购买
+    actions:
+      decline: 放弃购买
+      plan: 确实需要
+      purchase: 我已购买
+    overview:
+      estimated: 预计合计
+      due: "有 %{count} 件待复核"
+      reward: "本月主动放弃 %{count} 笔消费"
+    index:
+      filters: 筛选购买记录
+      all: 全部记录
+      due: 待复核
+      month: 本月已放弃
+      empty_all: 记下第一件想买的商品，给自己几天时间再决定。
+      empty_due: 目前没有到期的记录。
+      empty_month: 本月决定放弃的消费会出现在这里。
+      date: 复核或放弃日期
+    new:
+      title: 我想买
+      save: 开始冷静期
+    create:
+      saved: "已记下，%{date} 再来决定。"
+      already_recorded: 这件商品已经记过了，已打开原记录。
+    edit:
+      title: 更正预计价格
+      save: 保存更正后的价格
+      conflict: 编辑期间记录有更新。请核对当前价格，再确认你的更正。
+      current_price: 当前已保存的价格
+      confirm: 确认保存我填写的价格
+    correct_estimate:
+      saved: 预计价格已更新。
+    show:
+      reward_date: 计入奖励的日期
+      questions: 现在不买，会影响什么？手头有能替代它的东西吗？
+      postpone: 再想几天
+      reopen: 重新考虑
+      next_review: 下次复核日期
+      save_date: 保存复核日期
+      link_expense: 关联已有支出
+      change_expense: 更换关联的流水
+    update:
+      cooling: "已安排在 %{date} 再次复核。"
+      planned: 已记入计划购买。
+      declined: 你主动放弃了这笔消费，本月奖励已更新。
+      purchased: 已标记为购买，本月放弃的消费金额已更新。
+    expenses:
+      title: 关联已有支出
+      purchase_required: 将记录标为「已购买」后即可关联支出。
+      query: 流水名称
+      search: 搜索
+      empty: 没有找到符合条件的已入账支出。
+      date: 日期
+      expense: 流水
+      account: 账户
+      amount: 金额
+      action: 操作
+      link: 关联这笔支出
+  activerecord:
+    attributes:
+      purchase_pause:
+        name: 商品名称
+        review_on: 复核日期
+        estimated_amount: 预计到手价
+        reason: 购买理由
+        currency: 币种
+    errors:
+      models:
+        purchase_pause:
+          attributes:
+            estimated_amount:
+              precision: 最多可保留 %{count} 位小数
+            base:
+              refresh_form: 请核对填写的内容，再次提交。
+              estimate_locked: 只有冷静中的商品可以更正预计价格。
+              stale: 这条记录已有新决定，请核对当前状态后再操作。
+              not_ready: 请等本次冷静期结束后再复核。
+              future_date: 请选择 %{date} 当天或之后的复核日期。
+              invalid_expense: 请选择你能查看的账户中一笔已入账支出。
+              invalid_decision: 请选择可用的决定。
+              already_open: 已经有一条同名记录正处于冷静期或计划购买中。

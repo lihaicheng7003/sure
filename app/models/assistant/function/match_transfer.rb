@@ -87,10 +87,10 @@ class Assistant::Function::MatchTransfer < Assistant::Function
     if (existing = transaction.transfer)
       return already_matched(existing, transaction) if same_match?(existing, transaction, counterpart, account)
 
-      if existing.pending? && same_pair?(existing, transaction, counterpart, account)
+      if !existing.confirmed? && same_pair?(existing, transaction, counterpart, account)
         return error(
           "pending_match",
-          "This pair is already a pending auto-match. Confirm it with review_transfer (action: \"confirm\", transfer_id: \"#{existing.id}\"); don't reject it.",
+          "This pair is awaiting review. After verifying the amounts and dates, use review_transfer (action: \"confirm\", transfer_id: \"#{existing.id}\").",
           transfer: serialize_transfer(existing, from: transaction)
         )
       end
@@ -123,7 +123,7 @@ class Assistant::Function::MatchTransfer < Assistant::Function
 
   private
     def same_match?(transfer, transaction, counterpart, account)
-      !transfer.pending? && same_pair?(transfer, transaction, counterpart, account)
+      transfer.confirmed? && same_pair?(transfer, transaction, counterpart, account)
     end
 
     def same_pair?(transfer, transaction, counterpart, account)

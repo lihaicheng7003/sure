@@ -141,6 +141,38 @@ class Assistant::External::ClientTest < ActiveSupport::TestCase
     assert_equal [ "OK" ], chunks
   end
 
+  test "an explicit stop completes a stream without a DONE sentinel" do
+    mock_http_streaming_response("data: " + { model: "external", choices: [ { delta: { content: "Done." }, finish_reason: "stop" } ] }.to_json + "\n\n")
+    text = +""
+    assert_equal "external", @client.chat(messages: []) { |chunk| text << chunk }
+    assert_equal "Done.", text
+  end
+
+  test "terminal events finish before a gateway waits for another HTTP chunk" do
+    text = { model: "test-agent", choices: [ { delta: { content: "Complete." } } ] }.to_json
+    stop = { choices: [ { delta: {}, finish_reason: "stop" } ] }.to_json
+    [ "[DONE]", stop ].each do |terminal|
+      response = Net::HTTPOK.new("1.1", "200", "OK")
+      response.define_singleton_method(:read_body) do |&consume|
+        consume.call("data: #{text}\n\ndata: #{terminal}\n\n")
+        raise Net::ReadTimeout, "Gateway kept the body open"
+      end
+      http = mock
+      http.expects(:request).yields(response)
+      @client.stubs(:build_http).returns(http)
+      chunks = []
+      assert_equal "test-agent", @client.chat(messages: []) { |chunk| chunks << chunk }
+      assert_equal [ "Complete." ], chunks
+    end
+  end
+
+  test "in-stream errors and length-limited replies remain incomplete even with a DONE sentinel" do
+    [ { error: { message: "interrupted" } }, { choices: [ { delta: {}, finish_reason: "length" } ] } ].each do |event|
+      mock_http_streaming_response("data: #{event.to_json}\n\ndata: [DONE]\n\n")
+      assert_raises(Assistant::Error) { @client.chat(messages: []) { |_| } }
+    end
+  end
+
   test "handles SSE data: field without space after colon (spec-compliant)" do
     sse_body = "data:{\"choices\":[{\"delta\":{\"content\":\"no space\"}}],\"model\":\"m\"}\n\ndata:[DONE]\n\n"
     mock_http_streaming_response(sse_body)
@@ -200,6 +232,20 @@ class Assistant::External::ClientTest < ActiveSupport::TestCase
     assert_equal "proxypass", captured_args[5]
   end
 
+  test "a retry checks the chat authorization again before opening a connection" do
+    http = mock
+    @client.expects(:build_http).once.returns(http)
+    http.expects(:request).once.raises(Net::OpenTimeout)
+    @client.stubs(:sleep)
+    checks = 0
+    check = -> { raise Chat::ResponseCancelled if (checks += 1) > 1 }
+
+    assert_raises(Chat::ResponseCancelled) do
+      @client.chat(messages: [ { role: "user", content: "Hi" } ], before_request: check) { }
+    end
+    assert_equal 2, checks
+  end
+
   test "skips proxy for hosts in NO_PROXY" do
     sse_body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"model\":\"m\"}\n\ndata: [DONE]\n\n"
 
@@ -235,7 +281,8 @@ class Assistant::External::ClientTest < ActiveSupport::TestCase
   test "an http gateway goes through HTTPS_PROXY when only it is set, and loopback never does" do
     captured = []
     mock_http = stub("http", :use_ssl= => nil, :open_timeout= => nil, :read_timeout= => nil)
-    mock_response = stub("response", code: "200", read_body: nil)
+    mock_response = stub("response", code: "200")
+    mock_response.stubs(:read_body).yields("data: [DONE]\n\n")
     mock_response.stubs(:is_a?).with(Net::HTTPSuccess).returns(true)
     mock_http.stubs(:request).yields(mock_response)
     Net::HTTP.stubs(:new).with { |*args| captured << args }.returns(mock_http)

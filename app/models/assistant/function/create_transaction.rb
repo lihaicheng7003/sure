@@ -12,9 +12,9 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       <<~INSTRUCTIONS
         Creates one transaction in an account the user can write to.
 
-        In built-in chat, first call with confirmed false to display the exact
-        proposal. After the user confirms it, repeat those details with confirmed
-        true. External clients must present the same details before confirming.
+        In built-in chat, call with confirmed false for each proposed transaction.
+        Sure applies the displayed list when the user confirms. External clients
+        must present the same details before submitting them with confirmed true.
 
         Use get_accounts first to obtain the account id. Use get_categories,
         get_merchants, and get_tags before referencing their ids. The amount must be
@@ -104,8 +104,8 @@ class Assistant::Function::CreateTransaction < Assistant::Function
     account = family.accounts.writable_by(user).find_by(id: account_id)
     return error("account_not_found", "No account found with that ID that this user can write to.") unless account
 
-    idempotency_key = effective_idempotency_key(params, account.id)
-    return error("invalid_idempotency_key", "idempotency_key must be a UUID.") unless valid_uuid?(idempotency_key)
+    idempotency_key = params["idempotency_key"].to_s.downcase
+    return error("invalid_idempotency_key", "idempotency_key must be a UUID.") unless source_message || valid_uuid?(idempotency_key)
 
     attributes = resolved_attributes(params)
     return attributes if error_response?(attributes)
@@ -119,7 +119,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       {
         account: "#{account.name} (#{account.id})", date: attributes[:date].iso8601, name: attributes[:name],
         amount: attributes[:amount].abs.to_s("F"), currency: account.currency,
-        nature: attributes[:amount].negative? ? "income" : "expense", notes: params["notes"],
+        nature: attributes[:amount].negative? ? "income" : "expense", notes: params["notes"] == "" ? nil : params["notes"],
         category: attributes[:category]&.name, merchant: attributes[:merchant]&.name,
         tags: family.tags.where(id: attributes[:tag_ids]).order(:name).pluck(:name),
         source: attributes[:source], external_id: attributes[:external_id]
@@ -127,7 +127,13 @@ class Assistant::Function::CreateTransaction < Assistant::Function
     end
     return confirmation if confirmation
 
-    if (existing_entry = find_idempotent_entry(account, idempotency_key))
+    if source_message
+      idempotency_key = Assistant::TransactionConfirmation.request_key(@approved_call) || @approved_call.id
+    end
+    existing_entry = find_idempotent_entry(account, idempotency_key)
+    existing_entry ||= legacy_confirmation_entry(account, digest) if source_message
+    existing_entry ||= historical_chat_entry(account, idempotency_key)
+    if existing_entry
       return existing_result(existing_entry, attributes, params, digest)
     end
 
@@ -150,7 +156,7 @@ class Assistant::Function::CreateTransaction < Assistant::Function
       entryable: transaction
     )
 
-    Entry.transaction do
+    Entry.transaction(requires_new: true) do
       entry.save!
       entry.lock_saved_attributes!
       entry.mark_user_modified!
@@ -259,7 +265,61 @@ class Assistant::Function::CreateTransaction < Assistant::Function
 
     def find_idempotent_entry(account, key)
       account.entries.find_by(idempotency_key: key) ||
-        (!source_message && account.entries.where("LOWER(idempotency_key) = ?", key).first)
+        account.entries.where.not(idempotency_key: nil).where("LOWER(idempotency_key) = ?", key).first
+    end
+
+    # Old chat entries used a proposal or confirmation ID. A retained tool
+    # receipt ties the original client key to that ledger entry across turns.
+    def historical_chat_entry(account, key)
+      calls = ToolCall::Function.joins(message: :chat).where(chats: { user_id: user.id }, function_name: name)
+        .where("tool_calls.function_arguments::text ILIKE ?", "%#{key}%")
+      calls.find_each do |call|
+        next unless Assistant::TransactionConfirmation.request_key(call) == key
+
+        result = call.function_result
+        next unless result.is_a?(Hash)
+
+        entry = if result["success"] && (entry_id = result.dig("transaction", "entry_id"))
+          account.entries.find_by(id: entry_id)
+        elsif (proposal = result["transaction_proposal"])
+          account.entries.find_by(idempotency_key: call.id) || historical_confirmation_entry(account, call, proposal)
+        end
+        return entry if entry
+      end
+      nil
+    end
+
+    # Older workers keyed the ledger on the user's confirmation even when the
+    # provider changed or omitted the proposal UUID on its final tool call.
+    def historical_confirmation_entry(account, call, proposal)
+      return if call == @approved_call # Already checked via legacy_confirmation_entry.
+      review = call.message
+      confirmation = review.chat.conversation_messages.where("created_at > ?", review.created_at).ordered.first
+      approved = Assistant::TransactionConfirmation.approved_calls(confirmation, user)
+      return unless approved.include?(call)
+
+      digest = proposal["digest"]
+      return if digest.blank?
+
+      scoped = account.entries.find_by(idempotency_key: confirmation_key(account.id, digest, message: confirmation))
+      return scoped if scoped
+
+      entry = account.entries.find_by(idempotency_key: confirmation_key(account.id, message: confirmation))
+      return unless entry&.transaction?
+      stored = entry.transaction.extra["assistant_create_request_digest"]
+      return entry if stored == digest
+      return if stored.present?
+
+      # A confirmation/account key predating stored digests identifies its
+      # purchase only if this account had one distinct approved proposal.
+      digests = approved.filter_map do |item|
+        next unless item.function_name == name
+        arguments = Assistant::TransactionConfirmation.request_arguments(item)
+        next unless arguments&.dig("account_id").to_s.downcase == account.id
+
+        item.function_result.dig("transaction_proposal", "digest")
+      end
+      entry if digests.uniq == [ digest ]
     end
 
     def existing_result(entry, attributes, params, digest)
@@ -287,15 +347,23 @@ class Assistant::Function::CreateTransaction < Assistant::Function
         transaction.tag_ids.sort == attributes[:tag_ids].sort
     end
 
-    # Built-in chat retries must not depend on the model remembering a random
-    # UUID. Derive a stable key from the user's confirmation turn and account.
-    # One confirmation may safely create transactions for several accounts;
-    # attempting two writes to the same account in that turn fails closed as an
-    # idempotency conflict instead of silently duplicating money movements.
-    def effective_idempotency_key(params, account_id)
-      return params["idempotency_key"].to_s.downcase unless source_message
+    # Earlier versions shared one key between all proposals on an account.
+    # Only a recorded digest proves a legacy receipt belongs to another item.
+    def legacy_confirmation_entry(account, digest)
+      proposal_entry = account.entries.find_by(idempotency_key: @approved_call.id)
+      return proposal_entry if proposal_entry
 
-      digest = Digest::SHA256.hexdigest("#{source_message.id}:create_transaction:#{account_id}").first(32)
+      scoped = account.entries.find_by(idempotency_key: confirmation_key(account.id, digest))
+      return scoped if scoped
+
+      entry = account.entries.find_by(idempotency_key: confirmation_key(account.id))
+      original = entry.transaction.extra["assistant_create_request_digest"] if entry&.transaction?
+      entry unless original.present? && original != digest
+    end
+
+    def confirmation_key(account_id, proposal_digest = nil, message: source_message)
+      key = [ message.id, "create_transaction", account_id, proposal_digest ].compact.join(":")
+      digest = Digest::SHA256.hexdigest(key).first(32)
       digest[12] = "5"
       digest[16] = ((digest[16].to_i(16) & 0x3) | 0x8).to_s(16)
       [ digest[0, 8], digest[8, 4], digest[12, 4], digest[16, 4], digest[20, 12] ].join("-")

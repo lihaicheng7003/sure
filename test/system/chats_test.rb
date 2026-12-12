@@ -6,6 +6,37 @@ class ChatsTest < ApplicationSystemTestCase
     login_as(@user)
   end
 
+  test "clicking the icon sends the text of the suggested question" do
+    with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
+      visit new_chat_path
+      button = find("#main button[data-chat-question-param]", match: :first)
+      question = button["data-chat-question-param"]
+      button.find("svg").click
+      assert_selector "#main [id^='user_message_']", exact_text: question
+      assert_equal question, @user.chats.ordered.first.messages.where(type: "UserMessage").sole.content
+    end
+  end
+
+  test "Enter commits an IME candidate and a subsequent Enter sends the message" do
+    with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
+      chat = chats(:one)
+      visit chat_path(chat)
+      input = find("#main #chat-form textarea")
+      input.set("评估投资组合")
+      [ { isComposing: true }, { keyCode: 229 } ].each do |composition|
+        accepted = input.evaluate_script(<<~JS, composition)
+          this.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "Enter", bubbles: true, cancelable: true, ...arguments[0]
+          }))
+        JS
+        assert accepted, "the IME must receive its Enter key"
+      end
+      input.send_keys(:enter)
+      assert_text "评估投资组合"
+      assert_equal 1, chat.messages.where(type: "UserMessage", content: "评估投资组合").count
+    end
+  end
+
   test "keeps the chat input focused after sending another message" do
     with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
       chat = @user.chats.first
@@ -28,6 +59,27 @@ class ChatsTest < ApplicationSystemTestCase
         assert_selector "#chat-form textarea:focus"
         assert_field "message[content]", with: "My next question"
       end
+    end
+  end
+
+  test "keeps the mobile composer in view when a long chat is opened directly" do
+    assert_mobile_composer_stays_in_view { |chat| visit chat_path(chat) }
+  end
+
+  test "keeps the mobile composer in view when a long chat is opened from the list" do
+    assert_mobile_composer_stays_in_view do |chat|
+      visit chats_path
+      within("#main") { click_link chat.title }
+    end
+  end
+
+  test "keeps the send button in view when a short chat is opened directly on desktop" do
+    with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
+      page.current_window.resize_to(1440, 900)
+      visit chat_path(chats(:one))
+
+      button = find("#main #chat-form button[type='submit']")
+      assert_operator button.evaluate_script("this.getBoundingClientRect().bottom"), :<=, page.evaluate_script("window.innerHeight")
     end
   end
 
@@ -208,4 +260,46 @@ class ChatsTest < ApplicationSystemTestCase
       end
     end
   end
+
+  private
+    def assert_mobile_composer_stays_in_view
+      with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
+        chat = chats(:one)
+        messages(:chat1_assistant_response).update!(content: "Earlier spending details. " * 120)
+        page.current_window.resize_to(390, 844)
+        yield chat
+
+        within "#main" do
+          find("#chat-form textarea").send_keys("Explain my spending", :enter)
+          assert_selector "[data-chat-target='pendingResponse']"
+          assert_field "message[content]", with: "", focused: true
+          assert_selector "turbo-cable-stream-source[connected]", visible: :all
+          fill_in "message[content]", with: "My follow-up question"
+
+          form = find("#chat-form form")
+          top = form.evaluate_script("this.getBoundingClientRect().top")
+          history = find("##{chat.messages_target}")
+          history.scroll_to(:center)
+          assert_operator history.evaluate_script("this.scrollTop"), :>, 0, "the message history should scroll independently"
+          assert_in_delta top, form.evaluate_script("this.getBoundingClientRect().top"), 1
+
+          reply = chat.messages.find_by!(status: :pending)
+          reply.append_text!("Here is your spending summary.")
+          assert_text "Here is your spending summary."
+          assert_selector "[data-chat-target='pendingResponse']"
+          reply.complete_response!
+          assert_no_selector "[data-chat-target='pendingResponse']"
+          assert_text "Here is your spending summary."
+          assert form.evaluate_script(<<~JS), "the composer should be fully inside the visible viewport after the reply"
+            (() => {
+              const rect = this.getBoundingClientRect();
+              const viewport = window.visualViewport;
+              return rect.top >= viewport.offsetTop && rect.bottom <= viewport.offsetTop + viewport.height;
+            })()
+          JS
+          page.driver.browser.action.send_keys("?").perform
+          assert_field "message[content]", with: "My follow-up question?", focused: true
+        end
+      end
+    end
 end

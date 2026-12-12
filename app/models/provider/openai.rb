@@ -192,9 +192,14 @@ class Provider::Openai < Provider
     positive_budget(ENV["LLM_SYSTEM_PROMPT_RESERVE"], nil, 256)
   end
 
+  def explicit_history_tokens
+    limit = ENV["LLM_MAX_HISTORY_TOKENS"].to_i
+    limit if limit.positive?
+  end
+
   def max_history_tokens(instructions: nil)
-    explicit = ENV["LLM_MAX_HISTORY_TOKENS"].presence&.to_i
-    return explicit if explicit&.positive?
+    limit = explicit_history_tokens
+    return limit if limit
 
     # When the actual instructions are in hand, budget against their real
     # estimated size instead of the flat reserve; the prompt with session
@@ -446,9 +451,6 @@ class Provider::Openai < Provider
     family: nil
   )
     if supports_responses_endpoint?
-      # Native path uses the Responses API which chains history via
-      # `previous_response_id`; it does NOT need (and must not receive)
-      # inline message history in the input payload.
       native_chat_response(
         prompt: prompt,
         model: model,
@@ -458,6 +460,7 @@ class Provider::Openai < Provider
         tool_choice: tool_choice,
         streamer: streamer,
         previous_response_id: previous_response_id,
+        conversation_history: conversation_history,
         session_id: session_id,
         user_identifier: user_identifier,
         family: family
@@ -471,6 +474,7 @@ class Provider::Openai < Provider
         function_results: function_results,
         tool_choice: tool_choice,
         messages: messages,
+        conversation_history: conversation_history,
         streamer: streamer,
         session_id: session_id,
         user_identifier: user_identifier,
@@ -533,6 +537,7 @@ class Provider::Openai < Provider
       tool_choice: nil,
       streamer: nil,
       previous_response_id: nil,
+      conversation_history: [],
       session_id: nil,
       user_identifier: nil,
       family: nil
@@ -561,7 +566,11 @@ class Provider::Openai < Provider
           nil
         end
 
-        input_payload = chat_config.build_input(prompt: prompt)
+        history = previous_response_id.blank? && function_results.empty? ? conversation_history : []
+        input_payload, instructions, available_tools = chat_config.request_input(
+          prompt: prompt, instructions: instructions, history: history, input_limit: context_window - max_response_tokens,
+          history_limit: explicit_history_tokens, tool_choice: tool_choice
+        )
 
         start_time = Time.current
 
@@ -570,11 +579,11 @@ class Provider::Openai < Provider
             model: model,
             input: input_payload,
             instructions: instructions,
-            tools: chat_config.tools,
+            tools: available_tools,
             previous_response_id: previous_response_id,
             stream: stream_proxy
           }
-          request_params[:tool_choice] = "none" if tool_choice == :none && chat_config.tools.present?
+          request_params[:tool_choice] = "none" if tool_choice == :none && available_tools.present?
           request_params[:max_output_tokens] = explicit_max_response_tokens if explicit_max_response_tokens
 
           raw_response = session_client.responses.create(parameters: request_params)
@@ -588,7 +597,8 @@ class Provider::Openai < Provider
             if response_chunk.nil?
               raise Error.new(
                 build_stream_error_message(error_chunk),
-                details: error_chunk&.data&.details
+                details: error_chunk&.data&.details,
+                failure_code: (:previous_response_not_found if error_chunk&.data&.code == "previous_response_not_found")
               )
             end
 
@@ -636,6 +646,9 @@ class Provider::Openai < Provider
           # A failed or incomplete stream still reports the tokens it consumed
           stream_usage = collected_chunks.find { |chunk| chunk.type == "error" }&.usage
           record_llm_usage(family: family, model: model, operation: "chat", usage: stream_usage, error: e)
+          if safe_error_detail(e)&.dig(:code) == "previous_response_not_found"
+            raise Error.new(e.message, failure_code: :previous_response_not_found)
+          end
           raise
         end
       end
@@ -649,6 +662,7 @@ class Provider::Openai < Provider
       function_results: [],
       tool_choice: nil,
       messages: nil,
+      conversation_history: [],
       streamer: nil,
       session_id: nil,
       user_identifier: nil,
@@ -664,7 +678,10 @@ class Provider::Openai < Provider
           messages: messages
         )
 
-        tools = build_generic_tools(functions)
+        budget = ChatBudget.new(context_window - max_response_tokens, history_limit: explicit_history_tokens)
+        previous = conversation_history&.last
+        pages = previous.tool_call_rounds.last&.dig("next_pages") if previous.is_a?(AssistantMessage)
+        messages, tools = budget.fit(messages, build_generic_tools(functions), function_results, tool_choice, previous_pages: pages)
 
         # Force synchronous calls for generic chat (streaming not supported for custom providers)
         params = {
@@ -680,7 +697,7 @@ class Provider::Openai < Provider
         begin
           raw_response = session_client.chat(parameters: params)
 
-          parsed = GenericChatParser.new(raw_response).parsed
+          parsed = GenericChatParser.new(raw_response).parsed(next_pages: budget.next_pages)
 
           log_langfuse_generation(
             name: "chat_response",
@@ -720,7 +737,7 @@ class Provider::Openai < Provider
             user_identifier: user_identifier,
             start_time: start_time
           )
-          record_llm_usage(family: family, model: model, operation: "chat", error: e)
+          record_llm_usage(family: family, model: model, operation: "chat", usage: raw_response&.dig("usage"), error: e)
           raise
         end
       end
@@ -734,13 +751,8 @@ class Provider::Openai < Provider
         payload << { role: "system", content: instructions }
       end
 
-      # Add conversation history or user prompt. History is trimmed to fit the
-      # configured token budget so small-context local models (Ollama, LM Studio,
-      # LocalAI) don't silently truncate. tool_call/tool_result pairs are
-      # preserved atomically by HistoryTrimmer.
       if messages.present?
-        trimmed = Assistant::HistoryTrimmer.new(messages, max_tokens: max_history_tokens(instructions: instructions)).call
-        payload.concat(trimmed)
+        payload.concat(messages)
       elsif prompt.present?
         payload << { role: "user", content: prompt }
       end

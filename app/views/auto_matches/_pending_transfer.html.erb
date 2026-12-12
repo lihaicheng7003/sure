@@ -4,7 +4,7 @@
 
 <tr id="<%= dom_id(transfer) %>" class="border-b border-subdued hover:bg-surface-hover">
   <td class="py-3 pl-4 pr-2">
-    <% if writable %>
+    <% if writable && transfer.pending? %>
       <%= check_box_tag "transfer_#{transfer.id}", "1", false,
           class: "checkbox checkbox--light",
           data: {
@@ -43,7 +43,9 @@
     <% end %>
   </td>
   <td class="py-3 px-2 text-sm text-right">
-    <% if writable %>
+    <% if transfer.needs_review? %>
+      <%= render DS::Link.new(text: t("transfers.show.review_required"), href: transfer_path(transfer), frame: "drawer") %>
+    <% elsif writable %>
       <div class="flex items-center justify-end gap-2">
         <%= render DS::Button.new(
           variant: :icon,

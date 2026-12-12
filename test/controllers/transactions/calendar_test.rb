@@ -162,6 +162,35 @@ class Transactions::CalendarTest < ActionDispatch::IntegrationTest
     assert_select "#drawer a[href=?]", transfer_path(transfer), count: 0
   end
 
+  test "an invalid transfer leg date returns a visible error and leaves the transfer editable" do
+    transfer = transfers(:one)
+    transfer.confirm!
+    debit = transfer.outflow_transaction.entry
+    original = debit.date
+    patch transaction_url(debit), params: { entry: { date: (original - 31).iso8601 } }, as: :turbo_stream
+    assert_response :unprocessable_entity
+    assert_select "#drawer", text: /within 30 days of the other side/
+    assert_equal original, debit.reload.date
+    assert transfer.reload.valid?
+  end
+
+  test "a pending match protects financial fields in the single visible leg editor" do
+    pair = transfers(:one)
+    debit = pair.outflow_transaction.entry
+    debit.transaction.update!(kind: "standard")
+    account_shares(:credit_card_shared_with_member).destroy!
+    get transaction_url(debit)
+    assert_select "#drawer input[name='entry[date]']:not([disabled])"
+    %w[amount nature currency].each { |key| assert_select "#drawer [name='entry[#{key}]']", count: 0 }
+
+    original = debit.values_at(:amount, :currency, :name)
+    patch transaction_url(debit), params: { entry: { amount: 60, nature: "inflow", currency: "EUR", name: "Changed" } }, as: :turbo_stream
+    assert_response :unprocessable_entity
+    assert_select "#drawer [role=alert]", text: /other side of the transfer/
+    assert_equal original, debit.reload.values_at(:amount, :currency, :name)
+    assert pair.reload.valid?
+  end
+
   test "Chinese calendar flags the specific day with a missing rate and retains the original amount in details" do
     @user.update!(locale: "zh-CN")
     ExchangeRate.where(from_currency: "INR", to_currency: "USD").delete_all

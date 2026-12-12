@@ -5,6 +5,9 @@ zh-CN:
       models:
         entry:
           attributes:
+            date:
+              outside_transfer_window: 与转账另一侧的日期最多可相差 %{count} 天
             base:
+              matched_transfer_amount: 这笔流水已配对，金额、收支方向和币种需与转账另一侧一同处理。
               invalid_sell_quantity: 无法卖出 %{sell_qty} 股 %{ticker}，因为您当前仅持有 %{current_qty}
                 股

@@ -1,0 +1,10 @@
+<%# locals: (label:, class_name:) %>
+<%= tag.button type: "button", aria: { label: label }, class: class_name, data: { action: "clipboard#copy" } do %>
+  <span aria-hidden="true" data-clipboard-target="iconDefault">
+    <%= icon "copy" %>
+  </span>
+  <span class="hidden" aria-hidden="true" data-clipboard-target="iconSuccess">
+    <%= icon "check" %>
+  </span>
+<% end %>
+<span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-clipboard-target="status"></span>

@@ -33,13 +33,14 @@ class Assistant::External::Client
   # block    - Called with each text chunk as it arrives
   #
   # Returns the model identifier string from the response.
-  def chat(messages:, user: nil, &block)
+  def chat(messages:, user: nil, before_request: nil, &block)
     uri = URI(@url)
     request = build_request(uri, messages, user)
     retries = 0
     streaming_started = false
 
     begin
+      before_request&.call
       http = build_http(uri)
       Usage.capture("ai_assistant_served_daily")
       model = stream_response(http, request) do |content|
@@ -69,7 +70,6 @@ class Assistant::External::Client
     def stream_response(http, request, &block)
       model = nil
       buffer = +""
-      done = false
 
       http.request(request) do |response|
         unless response.is_a?(Net::HTTPSuccess)
@@ -78,7 +78,6 @@ class Assistant::External::Client
         end
 
         response.read_body do |chunk|
-          break if done
           buffer << chunk
 
           if buffer.bytesize > MAX_SSE_BUFFER
@@ -93,22 +92,26 @@ class Assistant::External::Client
             data = line.delete_prefix("data:")
             data = data.delete_prefix(" ") # SSE spec: strip one optional leading space
 
-            if data == "[DONE]"
-              done = true
-              break
-            end
+            return model if data == "[DONE]"
 
             parsed = parse_sse_data(data)
             next unless parsed
+            raise Assistant::Error, "External assistant reported a stream error." if parsed["error"]
 
             model ||= parsed["model"]
-            content = parsed.dig("choices", 0, "delta", "content")
+            choice = parsed.fetch("choices", []).first
+            next unless choice
+            content = choice.dig("delta", "content")
             block.call(content) unless content.nil?
+            if choice["finish_reason"].present?
+              raise Assistant::Error, "External assistant returned an incomplete reply." unless choice["finish_reason"] == "stop"
+              return model
+            end
           end
         end
       end
 
-      model
+      raise Assistant::Error, "External assistant connection was interrupted."
     end
 
     # The proxy comes from Ai::Transport::Http, the one resolver every AI client uses:

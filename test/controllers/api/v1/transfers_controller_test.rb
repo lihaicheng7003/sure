@@ -112,6 +112,18 @@ class Api::V1::TransfersControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ @transfer.id ], response_data["transfers"].map { |transfer| transfer["id"] }
   end
 
+  test "lists and shows a transfer awaiting review after a provider correction" do
+    debit = @transfer.outflow_transaction.entry
+    debit.date = @transfer.inflow_transaction.entry.date - 45
+    debit.save_provider_transaction!
+    get api_v1_transfers_url, params: { status: "needs_review" }, headers: api_headers(@api_key)
+    assert_response :success
+    assert_equal [ @transfer.id ], response.parsed_body["transfers"].pluck("id")
+    get api_v1_transfer_url(@transfer), headers: api_headers(@api_key)
+    assert_response :success
+    assert_equal "needs_review", response.parsed_body.fetch("status")
+  end
+
   test "filters transfers by account_id" do
     get api_v1_transfers_url, params: { account_id: @account.id }, headers: api_headers(@api_key)
 

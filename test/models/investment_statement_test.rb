@@ -1139,10 +1139,8 @@ class InvestmentStatementTest < ActiveSupport::TestCase
     assert_equal Money.new(500, "USD"), totals.contributions
   end
 
-  # Transfer checks the signs of its legs only when it is saved, so a leg
-  # whose amount later changes sign (a provider re-sync writes it again) can
-  # become another transfer's leg on the other side. The leg is still one
-  # withdrawal.
+  # Historical matches could reuse a leg in the opposite role after a sign
+  # correction. The statement must still count that leg exactly once.
   test "a transaction that became another transfer's leg after a sign change counts once" do
     period = Period.custom(start_date: Date.current.beginning_of_month, end_date: Date.current.end_of_month)
     account = create_investment_account(balance: 1000)
@@ -1152,7 +1150,9 @@ class InvestmentStatementTest < ActiveSupport::TestCase
     leg = create_linked_transfer(family: @family, from: checking, to: account, amount: 100, date: period.start_date).inflow_transaction.entry
     leg.update!(amount: 100)
     savings_leg = create_labelled_transaction(account: savings, label: nil, amount: -100, kind: "funds_movement", date: period.start_date)
-    Transfer.create!(outflow_transaction: leg.entryable, inflow_transaction: savings_leg.entryable, status: "confirmed")
+    attributes = { outflow_transaction_id: leg.entryable_id, inflow_transaction_id: savings_leg.entryable_id, status: "confirmed" }
+    assert_raises(ActiveRecord::RecordInvalid) { Transfer.create!(attributes) }
+    Transfer.insert!(attributes)
 
     totals = @statement.totals(period: period)
 

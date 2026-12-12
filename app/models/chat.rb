@@ -1,6 +1,8 @@
 class Chat < ApplicationRecord
   include Debuggable
 
+  ResponseCancelled = Class.new(StandardError)
+
   RATE_LIMIT_PATTERNS = [
     /\b429\b/i,
     /rate limit/i,
@@ -73,27 +75,31 @@ class Chat < ApplicationRecord
   end
 
   def needs_assistant_response?
-    conversation_messages.ordered.last.role != "assistant"
+    retryable_user_message.present?
   end
 
   def retry_last_message!
-    update!(error: nil)
-
-    last_message = conversation_messages.ordered.last
-
-    if last_message.present? && last_message.role == "user"
-
-      ask_assistant_later(last_message)
+    with_lock do
+      message = retryable_user_message
+      next unless message
+      attempt = last_attempt_for(message)
+      if attempt&.failed? && attempt.restore_write_receipt!(include_failed: true)
+        clear_error if error.present?
+        next attempt
+      end
+      ask_assistant_later(message)
     end
   end
 
-  def update_latest_response!(provider_response_id)
-    update!(latest_assistant_response_id: provider_response_id)
+  # An answer that arrived after the user sent the prompt was not part of the
+  # conversation they saw. Leave ambiguous equal-time rows out of this snapshot.
+  def history_before(message)
+    conversation_messages.complete.where("messages.created_at < ?", message.created_at)
+      .where("messages.type = 'UserMessage' OR messages.updated_at <= ?", message.created_at).ordered
   end
 
-  def add_error(e)
-    update!(error: build_error_payload(e).to_json)
-    broadcast_append target: messages_target, partial: "chats/error", locals: { chat: self }
+  def add_error(e, source_message: nil)
+    publish_response_error(build_error_payload(e), source_message)
   end
 
   def presentable_error_message
@@ -124,21 +130,34 @@ class Chat < ApplicationRecord
 
   def ask_assistant_later(message)
     clear_error
-    pending = messages.create!(type: "AssistantMessage", content: "", ai_model: message.ai_model, status: :pending)
+    pending = messages.create!(type: "AssistantMessage", reply_to: message, content: "", ai_model: message.ai_model, status: :pending)
     broadcast_pending_status(pending, busy: true) if BackgroundJobHealth.ai_busy?
     AssistantResponseJob.perform_later(message, pending)
+    pending
   end
 
   def ask_assistant(message, assistant_message: nil)
-    # The assistant can be turned off while a response is still queued. Drop
-    # the pending "Thinking…" bubble rather than calling a provider.
-    unless user.family.assistant_enabled?
-      assistant_message&.destroy
-      return
+    return unless message.chat_id == id
+    assistant_message ||= message.with_lock do
+      messages.where(type: "AssistantMessage", reply_to_id: message.id).ordered.last ||
+        messages.create!(type: "AssistantMessage", reply_to: message, content: "", ai_model: message.ai_model, status: :pending)
     end
+    return unless messages.pending.where(reply_to_id: [ nil, message.id ]).exists?(assistant_message.id)
 
-    broadcast_pending_status(assistant_message) if assistant_message
-    assistant.respond_to(message, assistant_message: assistant_message)
+    assistant_message.with_delivery do
+      next unless assistant_message.prepare_delivery!
+      check_assistant_consent!
+      broadcast_pending_status(assistant_message)
+      assistant.respond_to(message, assistant_message: assistant_message)
+    rescue ResponseCancelled
+      assistant_message.discard_partial_response!
+    end
+  end
+
+  def check_assistant_consent!
+    owner = user.reload
+    family = owner.family
+    raise ResponseCancelled if !family.assistant_enabled? || Ai::Consent.denial(:chat, user: owner, family: family)
   end
 
   # Not broadcast_update: it adds `chat` to the locals and drops a nil bubble.
@@ -198,63 +217,95 @@ class Chat < ApplicationRecord
     end
   end
 
-  # Handles the case where an assistant response was never delivered — the
-  # background worker never ran `AssistantResponseJob` (or it died before it
-  # could broadcast an error), leaving a `pending` "Thinking…" bubble forever.
-  # Mirrors `Assistant::Builtin`'s rescue: clears the dead bubble, records a
-  # friendly error + a debug log entry, and broadcasts the error/Retry UI.
-  #
-  # Driven by an untrusted client watchdog, so the state change is gated behind a
-  # row lock + a server-side age check: we re-read the row under lock and only act
-  # if it is *still* pending and has genuinely waited past the timeout, so we never
-  # race a worker that is finishing a legitimate (slow) response.
+  # Report an idle reply. A job holds the bubble lock while committing a tool
+  # round, so a browser polling during that work can return immediately.
   def handle_undelivered_response!(assistant_message)
     return false unless assistant_message.is_a?(AssistantMessage)
 
-    resolved = assistant_message.with_lock do
-      next false unless assistant_message.pending?
-      next false if assistant_message.created_at > self.class.undelivered_response_timeout.ago
+    last_activity = nil
+    resolved = Message.transaction do
+      assistant_message = messages.pending.where(updated_at: ..self.class.undelivered_response_timeout.ago)
+        .lock("FOR UPDATE SKIP LOCKED").find_by(id: assistant_message.id)
+      next false unless assistant_message
+      last_activity = assistant_message.updated_at
+      next :recovered if assistant_message.restore_write_receipt!
 
       if assistant_message.content.blank?
         assistant_message.destroy!
       else
         # Demote partially-streamed turns to `failed` so history builders exclude them.
-        assistant_message.update_columns(status: "failed")
+        assistant_message.update!(status: :failed)
       end
       true
     end
 
     return false unless resolved
 
-    capture_undelivered_response!(assistant_message)
-    update!(error: undelivered_error_payload(assistant_message).to_json)
-    broadcast_append target: messages_target, partial: "chats/error", locals: { chat: self }
+    capture_undelivered_response!(assistant_message, last_activity)
+    return true if resolved == :recovered
+
+    publish_response_error(undelivered_error_payload(assistant_message), assistant_message.reply_to)
     true
   end
 
   private
 
+    def publish_response_error(payload, source)
+      latest = with_lock do
+        if source && messages.where(type: "UserMessage").ordered.last != source
+          # The chat-wide Retry button belongs to the latest question. Keep
+          # an older failure visible without replacing a newer turn's error.
+          unless messages.exists?(reply_to_id: source.id, status: [ :complete, :failed ])
+            messages.create!(type: "AssistantMessage", reply_to: source, ai_model: source.ai_model, status: :failed, content: payload[:message])
+          end
+          next false
+        end
+        update!(error: payload.merge(source_message_id: source&.id).compact.to_json)
+      end
+      broadcast_append target: messages_target, partial: "chats/error", locals: { chat: self } if latest
+    end
+
+    def retryable_user_message
+      source = messages.where(type: "UserMessage").ordered.last
+      return unless source
+
+      last_attempt = last_attempt_for(source)
+      return source if last_attempt&.failed?
+      return if last_attempt || error.blank?
+
+      failed_source = parsed_error_payload["source_message_id"]
+      source if failed_source.nil? || failed_source == source.id
+    end
+
+    def last_attempt_for(source)
+      # Old replies have no parent id. Only an unlinked reply following this
+      # question can represent its previous attempt.
+      answers = messages.where(type: "AssistantMessage")
+      answers.where(reply_to_id: source.id)
+        .or(answers.where(reply_to_id: nil).where("created_at >= ?", source.created_at)).ordered.last
+    end
+
     def undelivered_error_payload(assistant_message)
       {
         message: I18n.t("chat.errors.no_response"),
-        technical_message: "Assistant response was never delivered. The background worker did not process " \
-          "AssistantResponseJob for message ##{assistant_message.id} (model #{assistant_message.ai_model}). " \
+        technical_message: "Assistant response stopped making progress for message ##{assistant_message.id} " \
+          "(model #{assistant_message.ai_model}). " \
           "#{BackgroundJobHealth.summary}",
         type: "DeliveryTimeout"
       }
     end
 
-    def capture_undelivered_response!(assistant_message)
+    def capture_undelivered_response!(assistant_message, last_activity)
       DebugLogEntry.capture(
         category: "assistant",
         level: "error",
-        message: "Assistant response not delivered — background worker likely down or not polling the AI queues",
+        message: "Assistant response timed out waiting for progress",
         source: "chat.delivery_timeout",
         metadata: {
           chat_id: id,
           message_id: assistant_message.id,
           ai_model: assistant_message.ai_model,
-          waited_seconds: (Time.current - assistant_message.created_at).round,
+          waited_seconds: (Time.current - last_activity).round,
           background_jobs: BackgroundJobHealth.snapshot
         },
         family: user&.family
@@ -263,9 +314,14 @@ class Chat < ApplicationRecord
 
     def build_error_payload(error)
       technical_message = error_message_for(error)
+      message = case error.try(:failure_code)
+      when :context_window_exceeded then I18n.t("chat.errors.context_window")
+      when :output_limit then I18n.t("chat.errors.output_limit")
+      else classify_error_message(technical_message)
+      end
 
       {
-        message: classify_error_message(technical_message),
+        message: message,
         technical_message: technical_message,
         type: error.class.name
       }

@@ -152,6 +152,7 @@ class Assistant::Function::UpdateRuleTest < ActiveSupport::TestCase
 
     assert_not result[:success]
     assert_equal "regex_timeout", result[:error]
+    assert_equal true, Assistant::WriteReceipt.from("update_rule", result).compact.fetch("rule_saved")
     assert_match "updated", result[:message]
     assert_equal [ "zxq" ], @rule.reload.conditions.map(&:value)
     assert_not result[:rule][:active]

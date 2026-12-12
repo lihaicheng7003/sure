@@ -93,6 +93,8 @@ zh-CN:
     transaction_category:
       set_on_outflow: 分类属于此转账的转出方，只能在转出方更改
     show:
+      matched_transfer_amount: 转账金额可在转账详情中修改。修改这笔流水的收支方向或币种前，需先解除配对。
+      date_unchanged: "已保留原日期 %{date}。"
       category_set_on_hidden_outflow: 这是转账的转入方。其分类属于您无法访问的账户上的转出方，只能在转出方进行更改。
       category_set_on_outflow: 这是转账的转入方。其分类属于转出方，只能在转出方更改，以便预算仅统计一次。
       keep_both: 不，保留两笔

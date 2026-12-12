@@ -1,6 +1,9 @@
 require "test_helper"
+require "timeout"
 
 class ChatTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     @user = users(:family_admin)
     @assistant = mock
@@ -51,6 +54,62 @@ class ChatTest < ActiveSupport::TestCase
     AssistantResponseJob.perform_now(user_message, pending)
 
     assert_not Message.exists?(pending.id)
+  end
+
+  test "revoking personal consent while a reply is queued stops builtin and external dispatch" do
+    %w[builtin external].each do |type|
+      @user.update!(ai_enabled: true)
+      @user.family.update!(assistant_type: type)
+      chat = @user.chats.start!("Private question", model: "test")
+      pending = chat.messages.where(status: :pending).sole
+      User.where(id: @user.id).update_all(ai_enabled: false)
+      Assistant.expects(:for_chat).never
+      AssistantResponseJob.perform_now(pending.reply_to, pending)
+      assert_not Message.exists?(pending.id)
+      assert_nil chat.reload.error
+    end
+  end
+
+  test "progress keeps a long-running pending reply alive until it really goes idle" do
+    pending = @user.chats.start!("Portfolio", model: "test").messages.pending.sole
+    chat = pending.chat
+    travel Chat.response_timeout + 1.second do
+      pending.record_activity!
+      assert_not chat.handle_undelivered_response!(pending)
+    end
+    travel 2 * Chat.response_timeout + 2.seconds do
+      assert chat.handle_undelivered_response!(pending)
+      assert chat.needs_assistant_response?
+      assert_predicate chat.retry_last_message!, :pending?
+    end
+  end
+
+  test "retry ignores a late failure belonging to another question" do
+    chat = @user.chats.start!("First", model: "test")
+    earlier = chat.messages.pending.sole
+    later = chat.messages.create!(type: "UserMessage", content: "Second", ai_model: "test")
+    chat.messages.find_by!(reply_to_id: later.id).complete_response!(content: "Finished")
+    earlier.update!(content: "Interrupted", status: :failed, created_at: 1.second.from_now)
+    chat.add_error(StandardError.new("Interrupted response"))
+
+    assert_not chat.needs_assistant_response?
+    assert_nil chat.retry_last_message!
+    assert_predicate chat.reload.error, :present?
+  end
+
+  test "an older delivery timeout leaves the latest failed question retryable" do
+    chat = @user.chats.start!("First", model: "test")
+    older = chat.messages.pending.sole
+    latest = chat.messages.create!(type: "UserMessage", ai_model: "test", content: "Second")
+    chat.messages.find_by!(reply_to_id: latest.id).destroy!
+    chat.add_error(StandardError.new("Provider failed"), source_message: latest)
+    older.update_column(:updated_at, 5.minutes.ago)
+
+    assert chat.handle_undelivered_response!(older)
+
+    assert_equal "Provider failed", chat.reload.technical_error_message
+    assert_equal I18n.t("chat.errors.no_response"), chat.messages.failed.find_by!(reply_to_id: older.reply_to_id).content
+    assert_equal latest, chat.retry_last_message!.reply_to
   end
 
   test "the pending bubble says busy while the AI lane is busy, then Thinking when the job starts" do
@@ -204,7 +263,7 @@ class ChatTest < ActiveSupport::TestCase
     BackgroundJobHealth.stubs(:summary).returns("workers=0")
 
     chat = chats(:two)
-    pending = chat.messages.create!(type: "AssistantMessage", content: "", ai_model: "gpt-4.1", status: :pending, created_at: 5.minutes.ago)
+    pending = chat.messages.create!(type: "AssistantMessage", content: "", ai_model: "gpt-4.1", status: :pending, created_at: 5.minutes.ago, updated_at: 5.minutes.ago)
 
     assert_difference -> { DebugLogEntry.count } => 1, -> { Message.count } => -1 do
       assert chat.handle_undelivered_response!(pending)
@@ -219,13 +278,72 @@ class ChatTest < ActiveSupport::TestCase
     BackgroundJobHealth.stubs(:summary).returns("")
 
     chat = chats(:two)
-    pending = chat.messages.create!(type: "AssistantMessage", content: "partial answer", ai_model: "gpt-4.1", status: :pending, created_at: 5.minutes.ago)
+    pending = chat.messages.create!(type: "AssistantMessage", content: "partial answer", ai_model: "gpt-4.1", status: :pending, created_at: 5.minutes.ago, updated_at: 5.minutes.ago)
 
     assert_no_difference -> { Message.count } do
       assert chat.handle_undelivered_response!(pending)
     end
 
     assert_equal "failed", pending.reload.status
+  end
+
+  test "a stalled summary shows the durable transaction receipt and cannot be retried" do
+    chat = @user.chats.start!("Confirm", model: "test")
+    pending = chat.messages.pending.sole
+    worker_copy = AssistantMessage.find(pending.id)
+    pending.tool_calls.create!(type: "ToolCall::Function", provider_id: "write", provider_call_id: "write",
+      function_name: "create_transaction", function_arguments: "{}", function_result: { success: true, transaction: { name: "Lunch" } })
+    pending.update_column(:updated_at, 5.minutes.ago)
+
+    assert chat.handle_undelivered_response!(pending)
+    assert_predicate pending.reload, :complete?
+    assert_includes pending.content, "Lunch"
+    assert_equal 1, pending.tool_calls.count
+    assert_not worker_copy.append_text!("Late answer")
+    assert_raises(Chat::ResponseCancelled) { worker_copy.record_activity! }
+    assert_nil chat.retry_last_message!
+  end
+
+  test "an interrupted goal receipt is recovered on job redelivery or a manual retry" do
+    [ :pending, :failed ].each do |state|
+      chat = @user.chats.start!("Set my goal", model: "test")
+      attempt = chat.messages.pending.sole
+      attempt.tool_calls.create!(type: "ToolCall::Function", provider_id: "goal", provider_call_id: "goal",
+        function_name: "create_goal", function_arguments: "{}", function_result: { success: true, goal_id: "g1", name: "Holiday" })
+      attempt.update!(content: "Saving", status: state)
+      assert_no_enqueued_jobs only: AssistantResponseJob do
+        if state == :failed
+          chat.add_error(StandardError.new("No summary"), source_message: attempt.reply_to)
+          assert_equal attempt, chat.retry_last_message!
+          assert_nil chat.reload.error
+        else
+          Assistant.expects(:for_chat).never
+          AssistantResponseJob.perform_now(attempt.reply_to, attempt)
+        end
+      end
+      assert_predicate attempt.reload, :complete?
+      assert_includes attempt.content, "Holiday"
+      assert_nil chat.retry_last_message!
+    end
+  end
+
+  test "a recovered proposal displays its original review and remains confirmable" do
+    chat = @user.chats.start!("Book lunch", model: "test")
+    attempt = chat.messages.pending.sole
+    args = { "account_id" => accounts(:depository).id, "name" => "Lunch", "date" => Date.current.iso8601, "nature" => "expense", "amount" => 12, "confirmed" => false }
+    proposal = Assistant::Function::CreateTransaction.new(@user, context: { source_message: attempt.reply_to }).call(args)
+    attempt.tool_calls.create!(type: "ToolCall::Function", provider_id: "review", provider_call_id: "review",
+      function_name: "create_transaction", function_arguments: args.to_json, function_result: proposal)
+    attempt.append_text!("Preparing to book...")
+    Assistant.expects(:for_chat).never
+
+    assert_no_difference "Transaction.count" do
+      chat.ask_assistant(attempt.reply_to, assistant_message: attempt)
+    end
+    assert_predicate attempt.reload, :complete?
+    assert_equal proposal.dig(:transaction_proposal, :review), attempt.content
+    confirmation = chat.messages.create!(type: "UserMessage", ai_model: "test", content: "确认")
+    assert Assistant::Function::CreateTransaction.new(@user, context: { source_message: confirmation }).call(args.merge("confirmed" => true))[:created]
   end
 
   test "handle_undelivered_response! ignores a pending bubble younger than the server timeout" do
@@ -295,7 +413,7 @@ class ChatTest < ActiveSupport::TestCase
 
   test "handle_undelivered_response! respects a raised timeout" do
     chat = chats(:two)
-    pending = chat.messages.create!(type: "AssistantMessage", content: "", ai_model: "gpt-4.1", status: :pending, created_at: 5.minutes.ago)
+    pending = chat.messages.create!(type: "AssistantMessage", content: "", ai_model: "gpt-4.1", status: :pending, created_at: 5.minutes.ago, updated_at: 5.minutes.ago)
 
     with_setting_timeout(600) do
       assert_no_difference [ "DebugLogEntry.count", "Message.count" ] do
@@ -304,5 +422,66 @@ class ChatTest < ActiveSupport::TestCase
     end
 
     assert pending.reload.pending?
+  end
+end
+
+class ChatResponseConcurrencyTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  setup do
+    @chat = users(:family_admin).chats.start!("Portfolio", model: "test")
+    @pending = @chat.messages.pending.sole
+  end
+
+  teardown do
+    @chat.reload.destroy!
+  end
+
+  test "a watchdog poll returns while the worker is committing a tool round" do
+    @pending.update_column(:updated_at, 5.minutes.ago)
+    held, release = Queue.new, Queue.new
+    worker = Thread.new do
+      ActiveRecord::Base.connection_pool.with_connection do
+        AssistantMessage.find(@pending.id).with_active_response do
+          held << true
+          Timeout.timeout(10) { release.pop }
+        end
+      end
+    end
+    Timeout.timeout(10) { held.pop }
+
+    Message.transaction do
+      Message.connection.execute("SET LOCAL lock_timeout = '1s'")
+      assert_not @chat.handle_undelivered_response!(@pending)
+    end
+    assert_predicate @pending.reload, :pending?
+    assert_nil @chat.reload.error
+  ensure
+    release << true
+    worker&.value
+  end
+
+  test "concurrent retries create only one pending reply" do
+    @pending.update!(status: :failed, content: "Partial reply")
+    ready, start = Queue.new, Queue.new
+    workers = 2.times.map do
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          chat = Chat.find(@chat.id)
+          ready << true
+          Timeout.timeout(10) { start.pop }
+          chat.retry_last_message!&.id
+        end
+      end
+    end
+    Timeout.timeout(10) { 2.times { ready.pop } }
+    2.times { start << true }
+
+    accepted = workers.filter_map(&:value)
+    assert_equal [ @chat.messages.pending.sole.id ], accepted
+    assert_equal @pending.reply_to_id, @chat.messages.pending.sole.reply_to_id
+  ensure
+    2.times { start << true }
+    workers&.each(&:join)
   end
 end

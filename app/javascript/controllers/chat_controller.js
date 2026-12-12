@@ -63,16 +63,14 @@ export default class extends Controller {
   }
 
   submitSampleQuestion(e) {
-    this.inputTarget.value = e.target.dataset.chatQuestionParam;
-    this.#updateSubmitState();
-
-    setTimeout(() => {
-      this.formTarget.requestSubmit();
-    }, 200);
+    this.inputTarget.value = e.params.question;
+    this.autoResize();
+    this.formTarget.requestSubmit();
   }
 
   // Newlines require shift+enter, otherwise submit the form (same functionality as ChatGPT and others)
   handleInputKeyDown(e) {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (this.#hasContent()) {
@@ -133,11 +131,12 @@ export default class extends Controller {
     this.pendingResponseTargets.forEach((el) => {
       const url = el.dataset.pendingResponseTimeoutUrl;
       // Skip if already reported (succeeded) or a report is in flight.
-      if (!url || this.reportedUrls.has(url) || this.inFlightUrls.has(url)) return;
+      if (!url || this.reportedUrls.has(url) || this.inFlightUrls.has(url))
+        return;
 
-      const createdAt = Date.parse(el.dataset.pendingResponseCreatedAt);
-      if (Number.isNaN(createdAt)) return;
-      if (now - createdAt < this.responseTimeoutValue) return;
+      const lastActivity = Date.parse(el.dataset.pendingResponseUpdatedAt);
+      if (Number.isNaN(lastActivity)) return;
+      if (now - lastActivity < this.responseTimeoutValue) return;
 
       this.#reportUndelivered(url);
     });

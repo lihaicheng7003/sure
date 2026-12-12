@@ -110,8 +110,7 @@ class Transfer::Matcher
     # order, then reload them so the checks see what is committed now
     # (another transfer, an exclusion, a split, a changed amount or date).
     def lock_and_reload!(txns)
-      ids = txns.map(&:id).sort
-      Transaction.where(id: ids).order(:id).lock.pluck(:id)
+      ids = Transfer.lock_legs(txns.map(&:id))
       Entry.where(entryable_type: "Transaction", entryable_id: ids).order(:id).lock.pluck(:id)
       txns.each(&:reload)
     end

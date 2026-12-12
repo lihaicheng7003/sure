@@ -785,6 +785,43 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "bill payments require a business key and recognize it across different RPC requests" do
+    @user.update!(preferences: @user.preferences.to_h.merge("preview_features_enabled" => true))
+    series = @user.family.recurring_transactions.create!(
+      name: "MCP water bill", account: accounts(:depository), amount: 100, currency: "USD", manual: true,
+      expected_day_of_month: Date.current.day, anchor_date: Date.current, last_occurrence_date: 1.month.ago.to_date,
+      next_expected_date: Date.current, status: "active"
+    )
+    cycle = series.current_occurrence
+    with_mcp_cache do
+      with_mcp_env do
+        headers = mcp_headers(@token).merge("Mcp-Session-Id" => initialize_mcp_session, "Mcp-Protocol-Version" => MCP_PROTOCOL_VERSION)
+        record = lambda do |rpc_id, args|
+          post "/mcp", params: jsonrpc_request("tools/call", { name: "record_bill_payment", arguments: args }, id: rpc_id).to_json, headers: headers
+          assert_response :ok
+          body = response.parsed_body
+          assert_equal rpc_id, body["id"]
+          JSON.parse(body.dig("result", "content", 0, "text"))
+        end
+        args = { bill_id: series.id, amount: 15 }
+        assert_match(/idempotency_key/, record.call(2, args)["error"])
+        assert_empty cycle.allocations
+
+        args[:idempotency_key] = SecureRandom.uuid
+        first = record.call(3, args)
+        assert first["recorded"]
+        travel_to Date.tomorrow.noon do
+          # The new session also gets a new RPC request ID.
+          headers["Mcp-Session-Id"] = initialize_mcp_session
+          retry_result = record.call(4, args)
+          assert retry_result["duplicate"]
+          assert_equal first["allocation_id"], retry_result["allocation_id"]
+        end
+        assert_equal 15, cycle.allocations.sole.allocated_amount
+      end
+    end
+  end
+
   test "tools/call executes update_budget" do
     with_mcp_env do
       budget = budgets(:one)

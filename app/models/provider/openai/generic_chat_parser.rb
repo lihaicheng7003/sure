@@ -5,21 +5,27 @@ class Provider::Openai::GenericChatParser
     @object = object
   end
 
-  def parsed
+  def parsed(next_pages: [])
+    reason = object.dig("choices", 0, "finish_reason")
+    if reason.present? && !%w[stop tool_calls].include?(reason)
+      raise Provider::Openai::Error.new("The provider returned an incomplete reply (#{reason}).", failure_code: (:output_limit if reason == "length"))
+    end
+
     GenericChatResponse.new(
       id: response_id,
       model: response_model,
       messages: messages,
       function_requests: function_requests,
       assistant_content: message_choice&.dig("content"),
-      reasoning_content: message_choice&.dig("reasoning_content")
+      reasoning_content: message_choice&.dig("reasoning_content"),
+      next_pages: next_pages
     )
   end
 
   private
     attr_reader :object
 
-    GenericChatResponse = Data.define(:id, :model, :messages, :function_requests, :assistant_content, :reasoning_content)
+    GenericChatResponse = Data.define(:id, :model, :messages, :function_requests, :assistant_content, :reasoning_content, :next_pages)
     ChatMessage = Provider::LlmConcept::ChatMessage
     ChatFunctionRequest = Provider::LlmConcept::ChatFunctionRequest
 

@@ -78,6 +78,7 @@ class Entry < ApplicationRecord
 
   validate :cannot_unexclude_split_parent
   validate :split_child_date_matches_parent
+  validate :date_within_transfer_window, on: :update, if: -> { transaction? && date.present? && will_save_change_to_date? }
 
   # new_record? && import_id.blank? keeps this to genuinely new manual
   # entries -- excludes CSV imports (which have their own, separately
@@ -559,6 +560,36 @@ class Entry < ApplicationRecord
 
   def linked?
     external_id.present?
+  end
+
+  # A single-transaction edit can change a matched leg's description or date.
+  # Financial changes to a pair go through the transfer editor, which saves both legs.
+  def update_transaction_details(attributes)
+    with_transaction_returning_status do
+      assign_attributes(attributes)
+      if (will_save_change_to_amount? || will_save_change_to_currency?) && locked_transfer_matches.any?
+        errors.add(:base, :matched_transfer_amount)
+        restore_attributes(%w[amount currency])
+        next false
+      end
+      save
+    end
+  end
+
+  # Enrichment can save the entry before the adapter's final save. Keep those
+  # writes and any resulting transfer review together under the same locks.
+  def save_provider_transaction!
+    self.class.transaction do
+      matches = persisted? ? locked_transfer_matches : []
+      @importing_provider_transaction = true
+      yield if block_given?
+      save!
+      transaction.save! if transaction.changed?
+      matches.each { |pair| pair.review_provider_correction!(self) }
+      true
+    end
+  ensure
+    @importing_provider_transaction = false
   end
 
   # A manually entered entry dated after today (e.g. an upcoming bill or
@@ -1132,6 +1163,35 @@ class Entry < ApplicationRecord
       return if date == parent_entry.date
 
       errors.add(:date, "must match the parent transaction date for split children")
+    end
+
+    def date_within_transfer_window
+      return if @importing_provider_transaction
+
+      locked_transfer_matches.each do |pair|
+        other_id = pair.inflow_transaction_id == entryable_id ? pair.outflow_transaction_id : pair.inflow_transaction_id
+        other_date = Entry.uncached { Entry.where(entryable_type: "Transaction", entryable_id: other_id).pick(:date) }
+        if other_date && !pair.dates_within_window?(date, other_date)
+          errors.add(:date, :outside_transfer_window, count: pair.date_window_days)
+          break
+        end
+      end
+    end
+
+    def locked_transfer_matches
+      scope = Transfer.involving(entryable_id).order(:id)
+      # Older rows can share a leg. All their windows still constrain the edit.
+      loop do
+        matches = scope.lock.to_a
+        return matches if matches.any?
+        unpaired = Transaction.transaction(requires_new: true) do
+          Transfer.lock_legs(entryable_id)
+          # Release the leg before retrying if a new match won the race.
+          raise ActiveRecord::Rollback if Transfer.uncached { scope.exists? }
+          true
+        end
+        return [] if unpaired
+      end
     end
 
     def prevent_individual_child_deletion

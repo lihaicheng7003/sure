@@ -1,0 +1,6 @@
+<%# locals: (form:) %>
+<%= form.money_field :estimated_amount, label: t("purchase_pauses.fields.estimated_amount"), required: true,
+      min: "0.00000001", max: PurchasePause::MAX_ESTIMATE.to_s("F"), raw_value: purchase_pause_estimate_input(form.object),
+      precision_message: t("purchase_pauses.fields.excess_precision"),
+      currency_value_override: form.object.errors[:currency].any? ? Current.family.currency : nil,
+      input_class: "privacy-sensitive privacy-sensitive-interactive" %>

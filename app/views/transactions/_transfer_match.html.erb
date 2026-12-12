@@ -5,6 +5,12 @@
     <span title="<%= transaction.transfer.payment? ? t("transactions.transfer_match.payment_confirmed") : t("transactions.transfer_match.transfer_confirmed") %>">
       <%= icon "link-2", size: "sm", class: "text-secondary" %>
     </span>
+  <% elsif transaction.transfer.needs_review? %>
+    <% if pending_transfer_match(transaction).counterpart_visible? %>
+      <%= render DS::Link.new(text: t("transfers.show.review_required"), href: transfer_path(transaction.transfer), frame: "drawer") %>
+    <% else %>
+      <%= render DS::Pill.new(label: t("transfers.show.review_required"), tone: :warning, marker: false) %>
+    <% end %>
   <% elsif transaction.transfer.pending? %>
     <%# The pill's tooltip gives the other side of the suggested match (see
         Transfer::PendingMatch) and, when the viewer may see it, the pill

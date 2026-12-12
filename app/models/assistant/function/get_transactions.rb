@@ -10,59 +10,14 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
     def description
       <<~INSTRUCTIONS
-        Use this to search user's transactions by using various optional filters.
-
-        This function is great for things like:
-        - Finding specific transactions
-        - Getting basic stats about a small group of transactions
-
-        This function is not great for:
-        - Large time periods (use the get_income_statement function for this)
-
-        Filters take exact names: use the values returned by get_accounts,
-        get_categories, get_merchants, and get_tags when unsure. Pass
-        types: ["income", "expense"] to exclude transfers between the user's
-        own accounts. Use a small page_size when you only need a few rows.
-
-        Reading a row:
-
-        - `amount` is always POSITIVE. The direction is in `classification`
-          ("income" or "expense"). Summing `amount` without reading
-          `classification` gives a wrong total.
-        - `kind` distinguishes a real expense ("standard") from money moving
-          between the user's own accounts ("funds_movement", "cc_payment",
-          "loan_payment", "investment_contribution") and from a one-off
-          ("one_time"). Use it before attributing spend to a category.
-        - `transfer_account` names the account on the other side of a transfer.
-        - `pending` and `excluded` appear only when true; an absent key means
-          false. A pending row may still change amount or disappear.
-        - `clean_name` is the raw bank label with its prefixes, embedded dates
-          and card numbers removed ("CB 02/09 CARREFOUR MARKET" becomes
-          "CARREFOUR MARKET"). It appears only when it differs from `name`.
-          Group by it when `merchant` is null.
-        - `rail` is how the money moved ("card", "direct_debit", "transfer",
-          "withdrawal", "cheque", "fee", "loan_payment", "refund"), read from
-          the label. `rail: "refund"` is the only signal that an inflow is money
-          coming back rather than earnings, since Sure stores no refund link.
-        - `operation_date` is the date printed in the bank label, present only
-          when it differs from `date`. `date` is whatever the provider supplied
-          and is often the settlement date, so use `operation_date` when the
-          user asks when a payment was actually made.
-
-        Note: `total_income` and `total_expenses` are computed over the whole
-        filtered set and exclude tax-advantaged accounts, so they do not always
-        equal the sum of the rows on this page.
-
-        Note on pagination:
-
-        This function can be paginated.  You can expect the following properties in the response:
-
-        - `total_pages`: The total number of pages of results
-        - `page`: The current page of results
-        - `page_size`: The number of results per page (defaults to #{default_page_size})
-        - `total_results`: The total number of results for the given filters
-        - `total_income`: The total income for the given filters
-        - `total_expenses`: The total expenses for the given filters
+        Search transactions by exact account, category, merchant or tag name. Use get_income_statement for long periods.
+        amount is unsigned. classification gives direction. Filter income and expense together to omit transfers.
+        kind identifies transfers and one-time items. transfer_account names the other account.
+        Absent pending or excluded means false. Pending rows may change. Group missing merchants by clean_name.
+        rail gives the payment method. Only refund identifies money returned. operation_date is the payment date.
+        Amount filters and order use the family currency at the transaction date. Unpriced rows rank last.
+        When reporting totals or threshold matches, name any unconverted_currencies whose amounts could not be evaluated.
+        total_income and total_expenses cover all pages, excluding tax-advantaged accounts and amounts without FX.
       INSTRUCTIONS
     end
   end
@@ -94,7 +49,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
         sort_by: {
           type: "string",
           enum: [ "date", "amount" ],
-          description: "Sort by date (default) or by absolute amount"
+          description: "Date (default) or absolute amount in the family currency at the entry date"
         },
         search: {
           type: "string",
@@ -102,7 +57,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
         },
         amount: {
           type: "string",
-          description: "Amount for transactions (must be used with amount_operator)"
+          description: "Unsigned threshold in the family currency, converted at the transaction date. Use with amount_operator."
         },
         amount_operator: {
           type: "string",
@@ -194,14 +149,21 @@ class Assistant::Function::GetTransactions < Assistant::Function
     search = Transaction::Search.new(
       family,
       filters: search_params,
-      accessible_account_ids: accessible_account_ids
+      accessible_account_ids: accessible_account_ids,
+      family_currency_amounts: true
     )
     transactions_query = search.transactions_scope
-    pagy_query = ordered(transactions_query, params)
+    ascending = params["order"] == "asc"
+    by_amount = params["sort_by"] == "amount"
+    pagy_query = if by_amount
+      search.transactions_by_amount(ascending: ascending)
+    else
+      ascending ? transactions_query.chronological : transactions_query.reverse_chronological
+    end
 
     # By default, we give a small page size to force the AI to use filters effectively and save on tokens
     page_size = resolved_page_size(params)
-    pagy = Pagy.new(count: pagy_query.count, page: resolved_page(params), limit: page_size)
+    pagy = Pagy.new(count: transactions_query.count, page: resolved_page(params), limit: page_size)
     paginated_transactions = pagy_query.includes(
       { entry: :account },
       :category, :merchant, :tags,
@@ -249,7 +211,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
       row
     end
 
-    {
+    result = {
       transactions: normalized_transactions,
       total_results: pagy.count,
       page: pagy.page,
@@ -258,6 +220,10 @@ class Assistant::Function::GetTransactions < Assistant::Function
       total_income: totals.income_money.format,
       total_expenses: totals.expense_money.format
     }
+    result[:amount_sort_currency] = family.currency if by_amount
+    missing = search.unconverted_currencies
+    result[:unconverted_currencies] = missing if missing.any?
+    result
   end
 
   private
@@ -290,18 +256,5 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
       other = transfer.inflow_transaction_id == txn.id ? transfer.outflow_transaction : transfer.inflow_transaction
       other&.entry&.account
-    end
-
-    def ordered(query, params)
-      if params["sort_by"] == "amount"
-        # Fully literal order strings; nothing user-provided reaches Arel.sql
-        if params["order"] == "asc"
-          query.order(Arel.sql("ABS(entries.amount) ASC"), Arel.sql("entries.date DESC"))
-        else
-          query.order(Arel.sql("ABS(entries.amount) DESC"), Arel.sql("entries.date DESC"))
-        end
-      else
-        params["order"] == "asc" ? query.chronological : query.reverse_chronological
-      end
     end
 end

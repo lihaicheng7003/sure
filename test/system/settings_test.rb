@@ -72,10 +72,38 @@ class SettingsTest < ApplicationSystemTestCase
     end
     click_button "Generate new code"
     assert_selector 'span[data-clipboard-target="source"]', visible: true, count: 1 # invite code copy widget
-    copy_button = find('button[data-action="clipboard#copy"]', match: :first) # Find the first copy button (adjust if needed)
+    copy_button = find('button[aria-label="Copy invite code"]')
     page.execute_script("Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.resolve() }, writable: true, configurable: true })") # Mock clipboard API due to browser security restrictions in tests
     copy_button.click
     assert_selector 'span[data-clipboard-target="iconSuccess"]', visible: true, count: 1 # text copied and icon changed to checkmark
+    assert_selector '[role="status"][data-clipboard-target="status"]', visible: :all do |status|
+      status.text(:all) == "Copied"
+    end
+  end
+
+  test "a delayed SSO copy failure offers the current callback URL" do
+    sign_in users(:sure_support_staff)
+    visit new_admin_sso_provider_path
+    find("select[name='sso_provider[strategy]'] option[value='saml']").select_option
+    name = find("input[name='sso_provider[name]']")
+    name.set("previous-saml-name")
+    page.execute_script <<~JS
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => new Promise((_, reject) => {
+          window.rejectClipboardWrite = reject;
+        }) }
+      });
+    JS
+
+    click_button "Copy", exact: true
+    name.set("current-saml-name", clear: :backspace)
+    page.execute_script("window.rejectClipboardWrite(new DOMException('Denied', 'NotAllowedError'))")
+
+    within "dialog#clipboard-manual-copy[open]" do
+      field = find("textarea[aria-label='Text to copy'][readonly]")
+      assert_match %r{/auth/current-saml-name/callback\z}, field.value
+    end
   end
 
   test "does not show payment link if self hosting" do

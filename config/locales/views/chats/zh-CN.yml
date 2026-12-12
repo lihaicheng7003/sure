@@ -46,6 +46,7 @@ zh-CN:
   assistant_messages:
     assistant_message:
       assistant_reasoning: 助手推理
+      interrupted: "此回复已中断，内容可能不完整。"
     tool_calls:
       tool_calls: 工具调用
       function: 函数：

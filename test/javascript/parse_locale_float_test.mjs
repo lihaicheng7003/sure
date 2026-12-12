@@ -1,34 +1,6 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-
-// Inline the function to avoid needing a bundler for ESM imports.
-// Must be kept in sync with app/javascript/utils/parse_locale_float.js
-function parseLocaleFloat(value, { separator } = {}) {
-  if (typeof value !== "string") return Number.parseFloat(value) || 0
-
-  const cleaned = value.replace(/\s/g, "")
-
-  if (separator === ",") {
-    return Number.parseFloat(cleaned.replace(/\./g, "").replace(",", ".")) || 0
-  }
-  if (separator === ".") {
-    return Number.parseFloat(cleaned.replace(/,/g, "")) || 0
-  }
-
-  const lastComma = cleaned.lastIndexOf(",")
-  const lastDot = cleaned.lastIndexOf(".")
-
-  if (lastComma > lastDot) {
-    const digitsAfterComma = cleaned.length - lastComma - 1
-    if (lastDot === -1 && digitsAfterComma === 3) {
-      return Number.parseFloat(cleaned.replace(/,/g, "")) || 0
-    }
-
-    return Number.parseFloat(cleaned.replace(/\./g, "").replace(",", ".")) || 0
-  }
-
-  return Number.parseFloat(cleaned.replace(/,/g, "")) || 0
-}
+import parseLocaleFloat from "../../app/javascript/utils/parse_locale_float.js"
 
 describe("parseLocaleFloat", () => {
   describe("dot as decimal separator", () => {

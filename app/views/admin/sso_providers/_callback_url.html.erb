@@ -1,0 +1,11 @@
+<%# locals: (sso_provider:, target:) %>
+<div class="flex items-center gap-2" data-controller="clipboard" data-clipboard-copied-text-value="<%= t("clipboard.copied") %>">
+  <code class="flex-1 bg-surface px-3 py-2 rounded text-sm text-secondary overflow-x-auto"
+        data-admin-sso-form-target="<%= target %>" data-clipboard-target="source"><%= "#{request.base_url}/auth/#{sso_provider.name.presence || 'PROVIDER_NAME'}/callback" %></code>
+  <%= render DS::Button.new(
+    text: t("admin.sso_providers.form.copy_button"),
+    variant: :ghost,
+    icon: "copy",
+    data: { action: "clipboard#copy" }
+  ) %>
+</div>

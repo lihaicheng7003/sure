@@ -87,6 +87,10 @@ using dated exchange rates and a tolerance. Confirmed transfers permit a
 thirty-day date difference; do not assume every transfer is a same-currency,
 four-day match.
 
+A provider correction that breaks a pair’s date or amount rules moves the
+transfer to `needs_review` and preserves its notes and fee entries. The bank’s
+posting date stays in the ledger. Confirmation checks both entries again.
+
 The destination determines the outflow's kind: loan payment, credit-card payment,
 investment contribution or ordinary funds movement. In [Transaction's budget
 classification](../../app/models/transaction.rb), funds movement and credit-card

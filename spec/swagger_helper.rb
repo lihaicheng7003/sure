@@ -1134,7 +1134,7 @@ RSpec.configure do |config|
             required: %w[id status date amount amount_cents currency transfer_type inflow_transaction outflow_transaction created_at updated_at],
             properties: {
               id: { type: :string, format: :uuid },
-              status: { type: :string, enum: %w[pending confirmed] },
+              status: { type: :string, enum: %w[pending confirmed needs_review] },
               date: { type: :string, format: :date },
               amount: { type: :string },
               amount_cents: { type: :integer, description: 'Absolute transfer amount in currency minor units' },

@@ -139,7 +139,7 @@ At the time of writing, `tools/list` includes:
 
 | Tool | Description |
 |------|-------------|
-| `get_transactions` | Search transactions with filters (exact names or ids), sorting by date or absolute amount, and pagination |
+| `get_transactions` | Search and paginate transactions. Amount thresholds and sorting use the family currency at the transaction date. The result identifies currencies with missing exchange rates. |
 | `get_recurring_transactions` | Detected and manual recurring transactions (subscriptions, bills, salaries) with expected dates and per-currency totals |
 | `get_accounts` | Accounts with ids and current balances; pass `include_balance_series: true` for a period-bounded history series |
 | `get_holdings` | Query investment holdings |
@@ -193,6 +193,11 @@ permissions enforced in the web UI.
 | `create_bill` | Create a bill, subscription, installment plan or income schedule |
 | `update_bill` | Update one bill's configuration; amount changes apply from today forward |
 | `record_bill_payment` | Record a partial payment against a bill's open occurrence, or settle it in full |
+
+For `record_bill_payment`, supply a UUID in `arguments.idempotency_key` for each
+actual payment. Keep it across retries and reconnects, even as the JSON-RPC
+request ID changes. Two separate payments of the same amount need two UUIDs.
+Supply `occurrence_due_on` to select a particular billing cycle.
 
 Because tool calls never pass through the Bills pages' controllers, the bills
 tools re-check the family's recurring-transactions feature gate (Settings →

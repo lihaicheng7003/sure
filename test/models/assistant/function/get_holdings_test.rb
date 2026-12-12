@@ -32,6 +32,17 @@ class Assistant::Function::GetHoldingsTest < ActiveSupport::TestCase
     assert_not_includes rows.map { |row| row[:account] }, hidden.account.name
   end
 
+  test "page size splits positions in stable order and preserves portfolio totals" do
+    filters = { "accounts" => [ @account.name ] }
+    assert_equal 100, @fn.params_schema.dig(:properties, :page_size, :maximum)
+    full = @fn.call(filters)
+    first, second = [ 1, 2 ].map { |page| @fn.call(filters.merge("page" => page, "page_size" => 1)) }
+    assert_equal [ 1, 2, 2 ], first.values_at(:page_size, :total_pages, :total_results)
+    assert_equal full[:holdings], first[:holdings] + second[:holdings]
+    assert_equal [ full[:total_value] ] * 2, [ first, second ].pluck(:total_value)
+    assert_equal 100, @fn.call(filters.merge("page_size" => 200))[:page_size]
+  end
+
   test "get_holdings without a security filter is unchanged" do
     assert_equal [ "AAPL", "MSFT" ], tickers({})
   end
@@ -97,7 +108,7 @@ class Assistant::Function::GetHoldingsTest < ActiveSupport::TestCase
     assert_equal Money.new(2700, "USD").format, result[:total_value]
   end
 
-  test "get_holdings counts a holding whose currency has no rate as zero and lists it last" do
+  test "get_holdings identifies unconverted currencies and suppresses incomplete portfolio weights" do
     account, account_provider = linked_account
     unrated_security = Security.create!(ticker: "JPYX", name: "Yen Security")
     dollar_security = Security.create!(ticker: "USDX", name: "Dollar Security")
@@ -117,6 +128,11 @@ class Assistant::Function::GetHoldingsTest < ActiveSupport::TestCase
     assert_equal [ "USDX", "JPYX" ], result[:holdings].map { |holding| holding[:ticker] }
     assert_equal [ 5000.0, "JPY" ], result[:holdings].last.values_at(:amount, :currency)
     assert_equal Money.new(1200, "USD").format, result[:total_value]
+    assert_equal false, result[:total_value_complete]
+    assert_equal [ "JPY" ], result[:unconverted_currencies]
+    assert_equal [ 1200.0, nil ], result[:holdings].pluck(:family_currency_amount)
+    assert_equal [ nil, nil ], result[:holdings].pluck(:portfolio_weight)
+    assert_nil result[:holdings].last[:account_weight]
   end
 
   test "get_holdings converts accounts in different currencies to the family currency" do
@@ -130,6 +146,10 @@ class Assistant::Function::GetHoldingsTest < ActiveSupport::TestCase
 
     assert_equal [ euro_account.name, dollar_account.name ], result[:holdings].map { |holding| holding[:account] }
     assert_equal Money.new(2700, "USD").format, result[:total_value]
+    assert result[:total_value_complete]
+    assert_empty result[:unconverted_currencies]
+    assert_equal [ 100, 100 ], result[:holdings].pluck(:account_weight)
+    assert_equal [ 55.56, 44.44 ], result[:holdings].pluck(:portfolio_weight)
   end
 
   test "get_holdings keeps the same order across pages" do
@@ -149,6 +169,7 @@ class Assistant::Function::GetHoldingsTest < ActiveSupport::TestCase
     assert_equal expected.last(1), second_page[:holdings].map { |holding| holding[:ticker] }
     assert_equal [ 3, 2, 2 ], second_page.values_at(:total_results, :total_pages, :page)
     assert_equal [ Money.new(700, "USD").format ] * 2, [ first_page[:total_value], second_page[:total_value] ]
+    assert_equal [ 42.86, 28.57, 28.57 ], (first_page[:holdings] + second_page[:holdings]).pluck(:portfolio_weight)
   end
 
   test "get_holdings reads linked and manual accounts in one family each by their own rule" do

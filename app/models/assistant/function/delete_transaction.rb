@@ -33,8 +33,8 @@ class Assistant::Function::DeleteTransaction < Assistant::Function
         the account balance is recalculated.
 
         In built-in chat, first call with confirmed false to display the proposed deletion.
-        Repeat it with confirmed true after the user approves. External clients must
-        show the transaction and obtain explicit confirmation before deleting it.
+        Sure executes the displayed deletion when the user confirms. External clients
+        must show the transaction and obtain explicit confirmation before deleting it.
 
         Use get_transactions first to find the transaction id (the same id
         create_transaction returns). Optionally pass account_id as a guard so a

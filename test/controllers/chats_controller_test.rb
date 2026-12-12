@@ -14,6 +14,24 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
+  test "a late failure marks the older partial answer in the chat page" do
+    chat = @user.chats.start!("Assess portfolio", model: "test")
+    older = chat.messages.pending.sole
+    older.append_text!("Your largest exposure is")
+    later = chat.messages.create!(type: "UserMessage", content: "Show my balance", ai_model: "test")
+    complete = chat.messages.find_by!(reply_to_id: later.id)
+    complete.complete_response!(content: "Balance is $100.")
+    older.discard_partial_response!
+    chat.add_error(StandardError.new("Stream interrupted"), source_message: older.reply_to)
+
+    get chat_url(chat)
+    assert_response :success
+    assert_select "#assistant_message_#{older.id} p", text: "Your largest exposure is"
+    assert_select "#assistant_message_#{older.id} [role=status]", text: /#{Regexp.escape(I18n.t("assistant_messages.assistant_message.interrupted"))}/
+    assert_select "#assistant_message_#{complete.id} [role=status]", count: 0
+    assert_nil chat.reload.error
+  end
+
   test "gets new chat with a localized German default title" do
     @user.update!(locale: "de")
 
@@ -221,6 +239,7 @@ class ChatsControllerTest < ActionDispatch::IntegrationTest
     # the user message is the last one left for retry to act on.
     user_message = chat.messages.create!(type: "UserMessage", content: "Hello", ai_model: "gpt-4.1")
     chat.messages.where.not(id: user_message.id).destroy_all
+    chat.update!(error: "Undelivered response")
 
     Chat.any_instance.expects(:ask_assistant_later).with(user_message).once
 

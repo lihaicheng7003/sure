@@ -46,6 +46,7 @@ en:
   assistant_messages:
     assistant_message:
       assistant_reasoning: "Assistant reasoning"
+      interrupted: "This reply was interrupted and may be incomplete."
     tool_calls:
       tool_calls: "Tool Calls"
       function: "Function:"

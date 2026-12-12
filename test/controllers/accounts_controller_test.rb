@@ -1604,13 +1604,12 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "credit card overview shows the credit label when a credit outlives the due date" do
-    sign_in users(:family_admin)
-    account = accounts(:credit_card)
-    account.credit_card.update!(statement_close_day: 10, due_day: 26)
+    account = @user.family.accounts.create!(owner: @user, name: "Statement card", currency: "USD", balance: 0,
+      accountable: CreditCard.new(statement_close_day: 10, due_day: 26))
 
     # Keep an activity date equal to the upcoming due date, regardless of
     # when fixtures were loaded. It is valid outside the billing summary.
-    entries(:transfer_in).update!(date: Date.new(2026, 11, 26))
+    create_transaction(account: account, name: "Card payment", amount: -100, date: Date.new(2026, 11, 26))
 
     # Read after the 26th: the due date has rolled to the statement still
     # building, and the cardholder has paid down more than that statement has

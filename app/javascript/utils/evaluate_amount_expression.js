@@ -19,7 +19,7 @@ export function normalizeOperators(value) {
 // A valid number token: an optional sign, then a digit, then any run of
 // digits/dot/comma. Anything else (letters, an empty token, a bare sign) is
 // not a number, so the whole input is rejected rather than silently parsed
-// to 0. This is a coarse character-class check only — parseTypedNumber below
+// to 0. This is a coarse character-class check only — parseTypedDecimal below
 // still validates that at most one separator is present.
 const NUMBER = /^[+-]?\d[\d.,]*$/
 
@@ -101,7 +101,7 @@ const WHOLE_NUMBER_DECIMAL_FACTOR = /^(?:0[.,](?!0+$)\d+|[1-9]\d*[.,](?!0{1,2}$)
 
 // Reads an unsigned digit string with a dot or comma in it as a grouped
 // whole number, or returns null when it is not exactly that shape.
-export function parseGroupedWholeNumber(input) {
+export function parseGroupedWholeNumber(input, maximum, delimiter) {
   let digits = input
   // A zero cents part ("1.500.000,00", "1500.00") is still a whole amount, as
   // long as its separator is not the grouping one.
@@ -112,13 +112,32 @@ export function parseGroupedWholeNumber(input) {
     // mistyped group ("150.000") than zero cents, so it is rejected.
     if (/^\d{1,3}$/.test(digits)) return null
     if (/^\d+$/.test(digits)) {
-      const plain = Number.parseInt(digits, 10)
-      return plain <= MAX_AMOUNT ? plain : null
+      return withinMagnitude(digits, maximum) ? Number(digits) : null
     }
   }
+  const whole = ungroupInteger(digits, delimiter)
+  return whole !== null && withinMagnitude(whole, maximum) ? Number(whole) : null
+}
+
+// Returns the written digits so a pasted decimal can keep its full precision.
+export function ungroupInteger(digits, delimiter) {
   if (!WHOLE_NUMBER_GROUPED.test(digits) && !WHOLE_NUMBER_INDIAN_GROUPED.test(digits)) return null
-  const value = Number.parseInt(digits.replace(/[^\d]/g, ""), 10)
-  return Number.isFinite(value) && value <= MAX_AMOUNT ? value : null
+  // An exact checkout price uses the same grouping as its displayed value.
+  // The decimal mark on a historical fractional price cannot become thousands.
+  if (delimiter !== undefined && /[.,]/.test(digits.replaceAll(delimiter, ""))) return null
+  return digits.replace(/\D/g, "")
+}
+
+// Two distinct decimal prices at a column's upper bound can have the same
+// JavaScript Number. Compare their written digits when the floats tie.
+function withinMagnitude(digits, maximum = MAX_AMOUNT) {
+  const magnitude = Number(digits)
+  const limit = Number(maximum)
+  if (magnitude !== limit) return magnitude < limit
+
+  const [units, scale] = decimalFraction(digits)
+  const [limitUnits, limitScale] = decimalFraction(maximum)
+  return units * limitScale <= limitUnits * scale
 }
 
 // True when a number in the text reads as thousands grouping in a
@@ -137,16 +156,16 @@ export function hasWholeNumberGrouping(value) {
   })
 }
 
-function parseTypedNumber(token, { separator, precision } = {}) {
+function parseTypedDecimal(token, { separator, precision, exactMaximum, delimiter } = {}) {
   if (token.length > MAX_TOKEN_LENGTH) return null
 
   const negative = token.startsWith("-")
   const unsigned = token.replace(/^[+-]/, "")
 
   if (precision === 0 && /[.,]/.test(unsigned)) {
-    const value = parseGroupedWholeNumber(unsigned)
+    const value = parseGroupedWholeNumber(unsigned, exactMaximum, exactMaximum ? delimiter : undefined)
     if (value === null) return null
-    return negative ? -value : value
+    return negative ? `-${value}` : String(value)
   }
 
   const separators = unsigned.match(/[.,]/g) || []
@@ -166,10 +185,9 @@ function parseTypedNumber(token, { separator, precision } = {}) {
     normalized = unsigned.replace(decimalChar, ".")
   }
 
-  const value = Number.parseFloat(normalized)
-  if (!Number.isFinite(value) || Math.abs(value) > MAX_AMOUNT) return null
+  if (!withinMagnitude(normalized, exactMaximum)) return null
 
-  return negative ? -value : value
+  return negative ? `-${normalized}` : normalized
 }
 
 // Splits a raw amount string into number/operator tokens, treating a +/- as
@@ -209,6 +227,13 @@ function tokenize(trimmed) {
 // amount or expression (so the caller can leave the field untouched instead
 // of overwriting a typo — or a deliberately malformed value — with 0).
 export default function evaluateAmountExpression(value, options = {}) {
+  const result = evaluateAmountInput(value, options)
+  return result === null ? null : Number(result)
+}
+
+// An exact-price field keeps a calculated result as decimal text until it is
+// formatted or submitted. Ordinary calculator callers still receive a Number.
+export function evaluateAmountInput(value, options = {}) {
   if (typeof value !== "string") return null
 
   const trimmed = normalizeOperators(value).trim()
@@ -234,14 +259,15 @@ export default function evaluateAmountExpression(value, options = {}) {
     return !WHOLE_NUMBER_DECIMAL_FACTOR.test(unsigned)
   }
   if (options.precision === 0 && numberTokens.some(isUnclearFactor)) return null
-  const numbers = numberTokens.map((t, i) =>
-    parseTypedNumber(t.trim(), isFactor(i) ? { ...options, precision: undefined } : options),
+  const operands = numberTokens.map((t, i) =>
+    parseTypedDecimal(t.trim(), isFactor(i) ? { ...options, precision: undefined } : options),
   )
-  if (numbers.some((n) => n === null)) return null
-
-  if (operatorTokens.length === 0) {
-    return numbers[0]
+  if (operands.includes(null)) return null
+  if (operatorTokens.length === 0) return Number(operands[0])
+  if (options.exactMaximum && Number.isInteger(options.precision)) {
+    return evaluateExactPrice(operands, operatorTokens, options.precision, options.exactMaximum)
   }
+  const numbers = operands.map(Number)
 
   // Each operand's decimal places, so a sum or product can be cleaned of
   // float drift: 1.005+0.2 adds to 1.2049999999999998 in binary, but is
@@ -299,6 +325,46 @@ export default function evaluateAmountExpression(value, options = {}) {
   if (!Number.isFinite(result) || Math.abs(result) > MAX_AMOUNT) return null
 
   return result
+}
+
+function decimalFraction(decimal) {
+  const [whole, fraction = ""] = String(decimal).split(".")
+  return [BigInt(whole + fraction), 10n ** BigInt(fraction.length)]
+}
+
+// Accumulate a sum of signed products as fractions. This preserves small
+// corrections to large prices and rounds division only once, at checkout precision.
+function evaluateExactPrice(operands, operators, precision, maximum) {
+  let [numerator, denominator] = decimalFraction(operands[0])
+  let sumNumerator = 0n
+  let sumDenominator = 1n
+  for (const [i, operator] of operators.entries()) {
+    const [next, scale] = decimalFraction(operands[i + 1])
+    if (operator === "*") {
+      numerator *= next
+      denominator *= scale
+    } else if (operator === "/") {
+      if (next === 0n) return null
+      numerator *= scale
+      denominator *= next
+    } else {
+      sumNumerator = sumNumerator * denominator + numerator * sumDenominator
+      sumDenominator *= denominator
+      numerator = operator === "-" ? -next : next
+      denominator = scale
+    }
+  }
+
+  numerator = sumNumerator * denominator + numerator * sumDenominator
+  denominator *= sumDenominator
+  const negative = (numerator < 0n) !== (denominator < 0n)
+  if (numerator < 0n) numerator = -numerator
+  if (denominator < 0n) denominator = -denominator
+  const [limit, limitScale] = decimalFraction(maximum)
+  if (numerator * limitScale > limit * denominator) return null
+  const scaled = numerator * 10n ** BigInt(precision)
+  const units = (2n * scaled + denominator) / (2n * denominator)
+  return decimalUnitsText(units, precision, negative)
 }
 
 // The decimal places of a / b when the quotient terminates, or null. Both
@@ -382,6 +448,10 @@ function roundDecimalText(plain, precision) {
   let units = BigInt(`${whole}${padded.slice(0, precision)}`)
   if (padded[precision] >= "5") units += 1n
 
+  return decimalUnitsText(units, precision, negative)
+}
+
+function decimalUnitsText(units, precision, negative) {
   const digits = units.toString().padStart(precision + 1, "0")
   const text =
     precision === 0 ? digits : `${digits.slice(0, -precision)}.${digits.slice(-precision)}`
@@ -392,6 +462,7 @@ function roundDecimalText(plain, precision) {
 // number's shortest decimal text ("16.805"), which keeps amounts with many
 // digits exact, e.g. 50000000000000.125 to 50000000000000.13.
 export function formatFixedAmount(amount, precision) {
+  if (typeof amount === "string") return roundDecimalText(amount, precision)
   if (!Number.isFinite(amount)) return amount.toFixed(precision)
 
   const text = plainDecimalText(Math.abs(amount))

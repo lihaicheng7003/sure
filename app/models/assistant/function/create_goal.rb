@@ -60,7 +60,7 @@ class Assistant::Function::CreateGoal < Assistant::Function
         earmarks: {
           type: "object",
           description: "Optional map of account name to the amount to reserve from that account, in that account's currency, e.g. {\"Livret A\": 2000}. Required for an account already claimed in full by another goal — the available accounts list says which, and how much room is left. Accounts left out of this map reserve whatever the account has spare.",
-          additionalProperties: { type: "number" }
+          additionalProperties: { type: "number", minimum: 0 }
         },
         notes: {
           type: "string",
@@ -76,7 +76,7 @@ class Assistant::Function::CreateGoal < Assistant::Function
     target_date = parse_date(params["target_date"])
     linked_account_names = Array(params["linked_account_names"]).map { |n| n.to_s.strip }.reject(&:blank?)
     notes = params["notes"].to_s.strip
-    earmarks = parse_earmarks(params["earmarks"])
+    earmarks = parse_earmarks(params.fetch("earmarks", {}), linked_account_names)
 
     return error("name_required", "Please provide a name for the goal.") if name.blank?
 
@@ -90,7 +90,9 @@ class Assistant::Function::CreateGoal < Assistant::Function
       )
     end
 
-    available = family.accounts.where(accountable_type: "Depository").visible.where(name: linked_account_names)
+    return error("invalid_earmarks", "Provide a non-negative amount for each named allocation, using the name of a linked account.") unless earmarks
+
+    available = depository_accounts.where(name: linked_account_names)
     missing = linked_account_names - available.pluck(:name).uniq
     if missing.any?
       return error(
@@ -116,12 +118,19 @@ class Assistant::Function::CreateGoal < Assistant::Function
     end
 
     matched = linked_account_names.map { |name| grouped[name].first }
+    # The provider can reissue one instruction with a fresh call ID, even
+    # after receiving its receipt. The tool instance belongs to this turn.
+    intent = [ name, target_amount, target_date, matched.to_h { |a| [ a.id, earmarks[a.name] ] }, notes ]
+    if source_message && (saved = @created_goals&.fetch(intent, nil))
+      return saved.merge(duplicate: true, message: "This goal was already created for this request.")
+    end
 
     # Named before the save, so the assistant gets a reason it can act on
     # rather than a generic validation failure it can only relay. Claiming an
     # account in full is exclusive; joining one that is already claimed needs
     # an explicit earmark, and the assistant can ask for one.
-    over_claimed = matched.select { |a| whole_account_claimed_ids.include?(a.id) && earmarks[a.name].nil? }
+    claimed = whole_account_claimed_ids
+    over_claimed = matched.select { |a| claimed.include?(a.id) && earmarks[a.name].nil? }
     if over_claimed.any?
       return error(
         "account_claimed_in_full",
@@ -146,7 +155,7 @@ class Assistant::Function::CreateGoal < Assistant::Function
       goal.save!
     end
 
-    {
+    result = {
       success: true,
       goal_id: goal.id,
       name: goal.name,
@@ -157,6 +166,8 @@ class Assistant::Function::CreateGoal < Assistant::Function
       linked_account_names: matched.map(&:name),
       message: "Created goal '#{goal.name}' (target #{goal.target_amount_money.format}). View it at #{absolute_url_for(goal)}."
     }
+    (@created_goals ||= {})[intent] = result if source_message
+    result
   rescue ActiveRecord::RecordInvalid => e
     error("validation_failed", e.record.errors.full_messages.join("; "))
   end
@@ -176,10 +187,8 @@ class Assistant::Function::CreateGoal < Assistant::Function
     end
 
     def parse_decimal(value)
-      return nil if value.nil?
-      BigDecimal(value.to_s)
-    rescue ArgumentError, TypeError
-      nil
+      number = BigDecimal(value.to_s, exception: false)
+      number if number&.finite?
     end
 
     def parse_date(value)
@@ -189,6 +198,10 @@ class Assistant::Function::CreateGoal < Assistant::Function
       nil
     end
 
+    def depository_accounts
+      user.accessible_accounts.visible.where(accountable_type: "Depository")
+    end
+
     # Says what is left, not just what exists. A goal that claims an account in
     # full is exclusive, so an account already claimed can only be joined with
     # an explicit earmark — and the assistant has no way to know that unless
@@ -196,7 +209,7 @@ class Assistant::Function::CreateGoal < Assistant::Function
     def depository_account_payload
       claimed = whole_account_claimed_ids
 
-      family.accounts.where(accountable_type: "Depository").visible.map do |account|
+      depository_accounts.map do |account|
         {
           name: account.name,
           currency: account.currency,
@@ -207,24 +220,23 @@ class Assistant::Function::CreateGoal < Assistant::Function
     end
 
     def whole_account_claimed_ids
-      @whole_account_claimed_ids ||= GoalAccount.joins(:goal)
-                                                .where(allocated_amount: nil)
-                                                .where(goals: { family_id: family.id })
-                                                .where.not(goals: { state: Goal::RELEASED_STATES })
-                                                .pluck(:account_id)
-                                                .to_set
+      GoalAccount.joins(:goal)
+        .where(allocated_amount: nil, account_id: depository_accounts.select(:id))
+        .where(goals: { family_id: family.id })
+        .where.not(goals: { state: Goal::RELEASED_STATES })
+        .pluck(:account_id).to_set
     end
 
-    # Names are the assistant's handle on an account, so the map is keyed by
-    # them. Non-positive amounts are dropped rather than refused: a zero
-    # earmark and no earmark mean different things to the model, and neither
-    # is what the user asked for.
-    def parse_earmarks(raw)
-      return {} unless raw.is_a?(Hash)
+    # Only an omitted allocation commits the account's remaining balance.
+    def parse_earmarks(raw, linked_names)
+      return unless raw.is_a?(Hash)
 
-      raw.each_with_object({}) do |(account_name, amount), acc|
+      raw.each_with_object({}) do |(account_name, amount), earmarks|
+        name = account_name.to_s.strip
         value = parse_decimal(amount)
-        acc[account_name.to_s.strip] = value if value && value.positive?
+        return unless linked_names.include?(name) && !earmarks.key?(name) && value && value >= 0
+
+        earmarks[name] = value
       end
     end
 

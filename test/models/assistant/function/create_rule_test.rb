@@ -168,6 +168,7 @@ class Assistant::Function::CreateRuleTest < ActiveSupport::TestCase
 
     assert_not result[:success]
     assert_equal "regex_timeout", result[:error]
+    assert_equal true, Assistant::WriteReceipt.from("create_rule", result).compact.fetch("rule_saved")
     assert_match "saved", result[:message]
     assert_equal Rule.order(:created_at).last.id, result[:rule][:id]
     assert_not result[:rule][:active]

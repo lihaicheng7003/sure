@@ -1,0 +1,16 @@
+<% turbo_exempts_page_from_preview %>
+<div class="mx-auto max-w-xl space-y-4">
+  <%= render DS::Link.new(text: t("purchase_pauses.title"), href: purchase_pauses_path, icon: "arrow-left", variant: :ghost) %>
+  <h1 class="text-2xl font-semibold text-primary"><%= t(".title") %></h1>
+  <%= render DS::Card.new do %>
+    <%= styled_form_with model: @pause, class: "space-y-4" do |f| %>
+      <%= render "shared/form_errors", model: @pause if @pause.errors.any? %>
+      <%= f.hidden_field :form_key %>
+      <%= f.text_field :name, label: t("purchase_pauses.fields.name"), required: true, maxlength: 200, autofocus: true, class: "form-field__input privacy-sensitive privacy-sensitive-interactive" %>
+      <%= render "estimate_field", form: f %>
+      <%= f.text_area :reason, label: t("purchase_pauses.fields.reason"), rows: 2, maxlength: 2000, class: "form-field__input privacy-sensitive privacy-sensitive-interactive" %>
+      <%= f.date_field :review_on, label: t("purchase_pauses.fields.review_on"), required: true, min: Date.tomorrow %>
+      <%= f.submit t(".save") %>
+    <% end %>
+  <% end %>
+</div>

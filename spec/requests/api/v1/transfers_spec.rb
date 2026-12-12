@@ -83,7 +83,7 @@ RSpec.describe 'API V1 Transfers', type: :request do
       parameter name: :per_page, in: :query, type: :integer, required: false,
                 description: 'Items per page (default: 25, max: 100)'
       parameter name: :status, in: :query, required: false,
-                schema: { type: :string, enum: %w[pending confirmed] },
+                schema: { type: :string, enum: %w[pending confirmed needs_review] },
                 description: 'Filter by transfer status'
       parameter name: :account_id, in: :query, required: false,
                 schema: { type: :string, format: :uuid },

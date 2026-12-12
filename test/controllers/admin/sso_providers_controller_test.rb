@@ -54,6 +54,19 @@ class Admin::SsoProvidersControllerTest < ActionDispatch::IntegrationTest
     assert_select "p", text: I18n.t("admin.sso_providers.new.description", locale: :de, fallback: false)
   end
 
+  test "both callback URLs use the shared clipboard control" do
+    get edit_admin_sso_provider_path(@provider)
+
+    assert_response :success
+    %w[callbackUrl samlCallbackUrl].each do |target|
+      assert_select "[data-controller='clipboard']" do
+        assert_select "code[data-admin-sso-form-target=?][data-clipboard-target=source]", target,
+          text: %r{/auth/#{@provider.name}/callback\z}
+        assert_select "button[data-action='clipboard#copy']", count: 2
+      end
+    end
+  end
+
   test "edit page localizes its heading and description" do
     get edit_admin_sso_provider_path(@provider, locale: "de")
 

@@ -53,6 +53,19 @@ class Assistant::Function::ReviewTransferTest < ActiveSupport::TestCase
     assert Transfer.find(@transfer.id).confirmed?
   end
 
+  test "a provider correction can only be confirmed once the two sides agree" do
+    @transfer.confirm!
+    debit = @outflow.entry
+    debit.date = @inflow.entry.date - 45
+    debit.save_provider_transaction!
+    params = { "transfer_id" => @transfer.id, "action" => "confirm" }
+    assert_equal "invalid_transfer", @function.call(params)[:error]
+    assert @transfer.reload.needs_review?
+    debit.update!(date: @inflow.entry.date - 30)
+    assert @function.call(params)[:success]
+    assert @transfer.reload.confirmed?
+  end
+
   test "refuses an unknown action" do
     result = @function.call("transfer_id" => @transfer.id, "action" => "delete")
 

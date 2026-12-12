@@ -774,6 +774,18 @@ class Api::V1::TransactionsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Rent", outflow.reload.notes
   end
 
+  test "a pending transfer refuses a one-sided amount update through the API" do
+    debit = create_transaction(account: @account, amount: 40)
+    credit = create_transaction(account: @family.accounts.create!(name: "Savings", currency: "USD", balance: 0, accountable: Depository.new), amount: -40)
+    pair = Transfer.create!(outflow_transaction: debit.transaction, inflow_transaction: credit.transaction)
+    put api_v1_transaction_url(debit.transaction), params: { transaction: { amount: 30, notes: "Should roll back" } }, headers: api_headers(@api_key)
+    assert_response :unprocessable_entity
+    assert_equal "validation_failed", response.parsed_body["error"]
+    assert_equal 40, debit.reload.amount
+    assert_nil debit.notes
+    assert pair.reload.pending? && pair.valid?
+  end
+
   test "create and update refuse a nature outside the documented values" do
     entry = create_transaction(account: @account, amount: 40, name: "Bad nature")
 

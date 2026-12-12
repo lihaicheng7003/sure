@@ -133,6 +133,28 @@ class Family::AutoTransferMatchableTest < ActiveSupport::TestCase
     assert_raises(ActiveRecord::RecordInvalid) { @family.auto_match_transfers! }
   end
 
+  test "one stale candidate does not abort or invalidate the rest of a sync" do
+    date = Date.new(2025, 4, 2)
+    pairs = [ 123, 234, 345, 456 ].map do |amount|
+      [ create_transaction(date: date, account: @credit_card, amount: -amount),
+        create_transaction(date: date, account: @depository, amount: amount) ]
+    end
+    # Change two candidates just after the initial query returned them.
+    first_read = true
+    changed = ->(_event) do
+      next unless first_read && _event.payload[:sql].include?("ORDER BY transfer_match_candidates.match_rank")
+      first_read = false
+      pairs[1].last.update!(date: date + 5)
+      pairs[2].last.update!(excluded: true)
+    end
+    ActiveSupport::Notifications.subscribed(changed, "sql.active_record") { @family.auto_match_transfers! }
+
+    assert_not first_read
+    assert_equal [ true, false, false, true ], pairs.map { |credit, debit|
+      Transfer.exists?(inflow_transaction_id: credit.entryable_id, outflow_transaction_id: debit.entryable_id)
+    }
+  end
+
   test "auto-matches multi-currency transfers between linked accounts" do
     load_exchange_prices
     link_account!(@depository)

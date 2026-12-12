@@ -7,6 +7,15 @@ en:
       close: "Close"
   global:
     expand: "Expand"
+  clipboard:
+    copied: "Copied"
+    copy_invite_code: "Copy invite code"
+    copy_invitation_link: "Copy invitation link"
+    copy_mfa_secret: "Copy setup key"
+    manual_copy:
+      title: "Copy manually"
+      instructions: "Select the text, then use your keyboard or touch menu to copy it."
+      text: "Text to copy"
   mcp:
     errors:
       invalid_session_id: "Invalid MCP session id"

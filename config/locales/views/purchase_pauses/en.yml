@@ -1,0 +1,99 @@
+en:
+  purchase_pauses:
+    title: Purchase pause
+    fields:
+      name: Item
+      estimated_amount: Expected checkout price
+      excess_precision: Enter a price within the selected currency's decimal precision.
+      reason: Why I want it (optional)
+      review_on: Review date
+      status: Decision
+    states:
+      cooling: Cooling off
+      planned: Plan to buy
+      declined: Decided against it
+      purchased: Purchased
+    actions:
+      decline: I'll pass
+      plan: I need this
+      purchase: I bought it
+    overview:
+      estimated: for an estimated
+      due:
+        one: "%{count} item ready to review"
+        other: "%{count} items ready to review"
+      reward:
+        one: "This month you passed on %{count} purchase"
+        other: "This month you passed on %{count} purchases"
+    index:
+      filters: Filter purchases
+      all: All items
+      due: Ready to review
+      month: Passed on this month
+      empty_all: Record something you want to buy to start a cooling-off period.
+      empty_due: You're all caught up.
+      empty_month: Purchases you decide against this month will appear here.
+      date: Review or decision date
+    new:
+      title: I want to buy something
+      save: Start cooling-off period
+    create:
+      saved: "Item recorded. Come back on %{date} to decide."
+      already_recorded: This item is already recorded. Here is the original record.
+    edit:
+      title: Correct estimated price
+      save: Save corrected price
+      conflict: This item changed while you were editing. Review the saved price before applying your correction.
+      current_price: Currently saved price
+      confirm: Confirm my corrected price
+    correct_estimate:
+      saved: Estimated price updated.
+    show:
+      reward_date: Counted toward your total on
+      questions: What would happen if you waited? Do you already own something that would work?
+      postpone: Give it more time
+      reopen: Return to cooling off
+      next_review: Next review date
+      save_date: Set review date
+      link_expense: Link an existing expense
+      change_expense: Change linked expense
+    update:
+      cooling: "You'll review this item on %{date}."
+      planned: Added to your plan to buy.
+      declined: You passed on this purchase. Your monthly total has been updated.
+      purchased: Purchase recorded. Your monthly total has been updated.
+    expenses:
+      title: Link an existing expense
+      purchase_required: You can link an expense after marking this item as purchased.
+      query: Expense name
+      search: Search
+      empty: No matching posted expenses.
+      date: Date
+      expense: Expense
+      account: Account
+      amount: Amount
+      action: Action
+      link: Link expense
+  activerecord:
+    attributes:
+      purchase_pause:
+        name: Item
+        review_on: Review date
+        estimated_amount: Expected checkout price
+        reason: Reason
+        currency: Currency
+    errors:
+      models:
+        purchase_pause:
+          attributes:
+            estimated_amount:
+              precision: exceeds the currency's allowed decimal places (%{count})
+            base:
+              refresh_form: Please check your details and submit this form again.
+              estimate_locked: You can correct the price while this item is cooling off.
+              stale: This item has changed. Check the current decision before trying again.
+              not_ready: Review this item when its cooling-off period ends.
+              future_date: Choose a review date on or after %{date}.
+              invalid_expense: Choose a posted expense from an account you can see.
+              invalid_decision: Choose one of the available decisions.
+              already_open: Another open item already has this name.

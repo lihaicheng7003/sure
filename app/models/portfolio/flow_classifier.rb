@@ -139,14 +139,9 @@ class Portfolio::FlowClassifier
   # `entries` and place this fragment before its WHERE clause.
   #
   # One row per entry, which an aggregate embedding this relies on.
-  # Transfer#transfer_has_opposite_amounts makes a leg a transfer's inflow
-  # while its amount is negative and its outflow while it is positive, and
-  # Transfer validates each side as unique, so a transaction normally has one
-  # transfer. Those checks run only when a transfer is saved. A leg's amount
-  # can change sign afterwards (a provider re-sync writes it again), and such
-  # a leg can then become another transfer's leg on the other side. One join
-  # on either side would return both transfers, and a SUM would count the
-  # entry twice.
+  # A historical transaction can appear as the inflow of one transfer and
+  # the outflow of another after an amount correction. Joining both matches
+  # would count the entry twice.
   #
   # So the transfers are joined twice, once per side, and the sign chooses
   # between them without excluding either: flow_sign_transfers is the
@@ -159,10 +154,9 @@ class Portfolio::FlowClassifier
   # #confirmed_transfer_for picks the same transfer in Ruby.
   #
   # Two transfers on the preferred side, or on the other side when the
-  # preferred one is missing, are still both joined. The uniqueness
-  # validations rule that out only for writers that run them one at a time:
-  # two racing writers, or rows written around the validations (insert_all),
-  # can create it, since the table has a unique index on the pair only.
+  # preferred one is missing, are still both joined. Transfer locks and
+  # checks both legs on assignment. Older data and direct database writes
+  # can still contain such rows because the unique index covers the pair.
   #
   # Each join keeps the OR probe on both transfer columns, which uses the
   # index on each, and checks the side on top of it. Choosing the transfer

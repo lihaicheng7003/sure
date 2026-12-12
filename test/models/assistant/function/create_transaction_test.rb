@@ -150,7 +150,7 @@ class Assistant::Function::CreateTransactionTest < ActiveSupport::TestCase
     message = chat.messages.create!(type: "AssistantMessage", ai_model: "gpt-4.1", content: review)
     message.tool_calls.create!(type: "ToolCall::Function", provider_id: "p1", provider_call_id: "p1",
       function_name: function.name, function_arguments: @params.to_json, function_result: preview)
-    confirmation = chat.messages.create!(type: "UserMessage", ai_model: "gpt-4.1", content: "确认")
+    confirmation = chat.messages.create!(id: "00000000-0000-4000-8000-000000000123", type: "UserMessage", ai_model: "gpt-4.1", content: "确认")
     function = Assistant::Function::CreateTransaction.new(@user, context: { source_message: confirmation })
 
     assert_no_difference "Transaction.count" do
@@ -163,6 +163,13 @@ class Assistant::Function::CreateTransactionTest < ActiveSupport::TestCase
       retry_result = function.call(@params.merge("account_id" => @account.id.upcase, "idempotency_key" => SecureRandom.uuid))
       assert retry_result[:duplicate], retry_result.inspect
       assert_equal first.dig(:transaction, :id), retry_result.dig(:transaction, :id)
+
+      # Previously persisted confirmation/account-only key for this turn.
+      entry = Entry.find(first.dig(:transaction, :entry_id))
+      entry.update!(idempotency_key: "ad535c33-0466-5450-87c6-8bb0ca497ba5")
+      legacy = function.call(@params)
+      assert legacy[:duplicate], legacy.inspect
+      assert_equal first.dig(:transaction, :id), legacy.dig(:transaction, :id)
     end
   end
 
@@ -173,6 +180,38 @@ class Assistant::Function::CreateTransactionTest < ActiveSupport::TestCase
     function = Assistant::Function::CreateTransaction.new(@user, context: { source_message: confirmation })
     assert_no_difference "Entry.count" do
       assert_equal "confirmation_required", function.call(@params)[:error]
+    end
+  end
+
+  [ nil, "ae2cdba2-bcc1-477a-ab18-7f37055dd0ca" ].each do |old_tool_key|
+    test "an old confirmation with #{old_tool_key ? "a rotated key" : "no key"} is recognized by its original proposal key" do
+      chat = chats(:one)
+      source = chat.messages.create!(type: "UserMessage", ai_model: "gpt-4.1", content: "Record dinner")
+      builder = Assistant::Function::CreateTransaction.new(@user, context: { source_message: source })
+      args = @params.merge("confirmed" => false)
+      preview = builder.call(args)
+      preview[:transaction_proposal].delete(:key)
+      review = chat.messages.find_by!(reply_to_id: source.id)
+      review.tool_calls.create!(type: "ToolCall::Function", function_name: builder.name, provider_id: "old1", provider_call_id: "old1",
+        function_arguments: args.to_json, function_result: preview)
+      review.complete_response!(content: preview.dig(:transaction_proposal, :review))
+      confirm = chat.messages.create!(id: "00000000-0000-4000-8000-000000000123", type: "UserMessage", ai_model: "gpt-4.1", content: "确认")
+
+      # Persisted by the old worker for this confirmation UUID and fixture account.
+      saved = @function.call(@params.merge("idempotency_key" => "ad535c33-0466-5450-87c6-8bb0ca497ba5"))
+      assert saved[:created]
+      Transaction.find(saved.dig(:transaction, :id)).update!(extra: {}) unless old_tool_key
+      reply = chat.messages.find_by!(reply_to_id: confirm.id)
+      reply.tool_calls.create!(type: "ToolCall::Function", function_name: builder.name, provider_id: "old2", provider_call_id: "old2",
+        function_arguments: @params.merge("idempotency_key" => old_tool_key).compact.to_json, function_result: saved)
+      reply.complete_response!(content: "Dinner recorded.")
+
+      assert_no_difference "Entry.count" do
+        repeat = @function.call(@params)
+        assert repeat[:duplicate], repeat.inspect
+        assert_equal saved.dig(:transaction, :entry_id), repeat.dig(:transaction, :entry_id)
+        assert_equal "idempotency_conflict", @function.call(@params.merge("amount" => 20))[:error]
+      end
     end
   end
 

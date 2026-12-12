@@ -11,6 +11,7 @@ const MODULE_URL = new URL(
 const {
   default: evaluateAmountExpression,
   amountBoundViolation,
+  evaluateAmountInput,
   formatAmountForDisplay,
   fixedAmountText,
   formatFixedAmount,
@@ -270,6 +271,28 @@ describe("evaluateAmountExpression", () => {
 
     it("rejects a negative amount over the bound", () => {
       assert.equal(evaluateAmountExpression("-999999999999999"), null)
+    })
+
+    it("accepts and formats an exact price through its declared limit", () => {
+      const exactMaximum = "999999999999999.99999999"
+      const options = { precision: 8, exactMaximum }
+      const amount = evaluateAmountInput(exactMaximum, options)
+      assert.equal(fixedAmountText(amount, 8, exactMaximum), exactMaximum)
+      assert.equal(evaluateAmountExpression("1000000000000000", options), null)
+      assert.equal(evaluateAmountExpression("999999999999999.999999991", options), null)
+      assert.equal(evaluateAmountExpression("100.000.000.000.000", { precision: 0, exactMaximum }), 100000000000000)
+    })
+
+    it("keeps computed prices exact at the limit and rounds only the final result", () => {
+      const options = { precision: 8, exactMaximum: "999999999999999.99999999" }
+      const read = (expression) => evaluateAmountInput(expression, options)
+      assert.equal(read("100000000000000+1"), "100000000000001.00000000")
+      assert.equal(read("999999999999999.99999998+0.00000001"), options.exactMaximum)
+      assert.equal(read("999999999999999.99999999+0.00000001"), null)
+      assert.equal(read("1/3*3"), "1.00000000")
+      assert.equal(read("4-2*-3+1/-2"), "9.50000000")
+      assert.equal(read("-1/200000000"), "-0.00000001")
+      assert.equal(read("4/0"), null)
     })
   })
 

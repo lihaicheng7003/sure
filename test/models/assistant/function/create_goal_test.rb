@@ -19,9 +19,6 @@ class Assistant::Function::CreateGoalTest < ActiveSupport::TestCase
   end
 
   test "creates a goal with linked accounts" do
-    # A fresh account, not one the goal fixtures already claim in full:
-    # GoalAccount refuses a second whole-balance link on a contested account,
-    # and this function has no way to pass an earmark.
     unclaimed = Account.create!(
       family: @family, accountable: Depository.new,
       name: "Vacation Savings", currency: "USD", balance: 2_000
@@ -40,6 +37,46 @@ class Assistant::Function::CreateGoalTest < ActiveSupport::TestCase
       assert_match(/Vacation/, result[:message])
       assert result[:url].present?
       assert_equal "USD", result[:currency]
+    end
+  end
+
+  test "goal lookup and suggestions use the same owned and shared accounts as the picker" do
+    member = users(:family_member)
+    tool = Assistant::Function::CreateGoal.new(member)
+    shared = @family.accounts.create!(owner: @user, name: "Savings", accountable: Depository.new, currency: "USD", balance: 80)
+    shared.account_shares.create!(user: member, permission: "read_only")
+    @family.accounts.create!(owner: @user, name: shared.name, accountable: Depository.new, currency: "USD", balance: 900)
+
+    params = { "name" => "Travel", "target_amount" => 300 }
+    suggestions = tool.call(params.merge("linked_account_names" => []))[:available_accounts]
+    expected = member.accessible_accounts.visible.where(accountable_type: "Depository")
+    assert_equal expected.pluck(:name).sort, suggestions.pluck(:name).sort
+    assert_equal "$80.00", suggestions.find { |row| row[:name] == shared.name }.fetch(:free_to_earmark)
+
+    result = tool.call(params.merge("linked_account_names" => [ shared.name ]))
+    assert result[:success], result.inspect
+    assert_equal shared.id, Goal.find(result[:goal_id]).goal_accounts.sole.account_id
+  end
+
+  test "zero earmarks reserve nothing and only an omitted earmark takes the remainder" do
+    account = @family.accounts.create!(owner: @user, name: "Savings", accountable: Depository.new, currency: "USD", balance: 5000)
+    params = { "target_amount" => 6000, "linked_account_names" => [ account.name ] }
+    fixed = @fn.call(params.merge("name" => "Reserved", "earmarks" => { account.name => 1200 }))
+    zero = @fn.call(params.merge("name" => "No allocation", "earmarks" => { account.name => 0 }))
+    whole = @fn.call(params.merge("name" => "Remainder"))
+    assert_equal 1200, Goal.find(fixed.fetch(:goal_id)).current_balance
+    goal = Goal.find(zero.fetch(:goal_id))
+    assert_equal 0, goal.goal_accounts.sole.allocated_amount
+    assert_equal 0, goal.current_balance
+    assert_equal 3800, Goal.find(whole.fetch(:goal_id)).current_balance
+  end
+
+  test "malformed or unmatched explicit earmarks cannot create a whole-account goal" do
+    params = { "name" => "Travel", "target_amount" => 100, "linked_account_names" => [ @depository.name ] }
+    assert_no_difference "Goal.count" do
+      [ { @depository.name => -1 }, { @depository.name => nil }, { @depository.name => "NaN" }, { "Typo" => 20 }, [] ].each do |invalid|
+        assert_equal "invalid_earmarks", @fn.call(params.merge("earmarks" => invalid))[:error]
+      end
     end
   end
 

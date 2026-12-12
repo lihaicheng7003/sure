@@ -113,11 +113,75 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_equal amounts.sort.reverse, amounts
   end
 
+  test "amount ranking uses the entry date's exchange rate before pagination and puts unpriced currencies last" do
+    earlier = Date.current - 2
+    ExchangeRate.create!(from_currency: "JPY", to_currency: "USD", date: earlier, rate: 0.007)
+    ExchangeRate.create!(from_currency: "JPY", to_currency: "USD", date: Date.current, rate: 0.02)
+    accounts_by_currency = %w[USD JPY INR].index_with do |currency|
+      @user.family.accounts.create!(owner: @user, name: currency, accountable: Depository.new, currency: currency, balance: 0)
+    end
+    rows = [
+      [ "USD", 1000, earlier, "Dollar purchase" ],
+      [ "JPY", -10000, earlier, "Yen refund" ],
+      [ "JPY", 10000, Date.current, "Yen purchase" ],
+      [ "INR", 90000, earlier, "Unpriced purchase" ],
+      [ "INR", 20, Date.current, "Small unpriced purchase" ]
+    ]
+    rows.each do |currency, amount, date, name|
+      accounts_by_currency.fetch(currency).entries.create!(entryable: Transaction.new, currency: currency, amount: amount, date: date, name: name)
+    end
+    filter = { "sort_by" => "amount", "account_ids" => accounts_by_currency.values.map(&:id) }
+    first = @function.call(filter.merge("page_size" => 1))
+    assert_equal "Dollar purchase", first[:transactions].sole[:name]
+    assert_equal "$1,200.00", first[:total_expenses]
+    assert_equal "$70.00", first[:total_income]
+    assert_equal "USD", first[:amount_sort_currency]
+    assert_equal [ "INR" ], first[:unconverted_currencies]
+    assert_equal [ "Yen refund", "Yen purchase", "Dollar purchase", "Small unpriced purchase", "Unpriced purchase" ],
+      @function.call(filter.merge("order" => "asc"))[:transactions].pluck(:name)
+    assert_equal "Unpriced purchase", @function.call(filter.merge("page_size" => 1, "page" => 4))[:transactions].sole[:name]
+    assert_not @function.call(filter.merge("account_ids" => [ accounts_by_currency["USD"].id ])).key?(:unconverted_currencies)
+  end
+
   test "filters by type" do
     result = @function.call("types" => [ "income" ])
 
     assert result[:transactions].any?
     assert result[:transactions].all? { |t| t[:classification] == "income" }
+  end
+
+  test "dated family-currency thresholds determine rows, counts and totals and disclose unpriced currencies on every page" do
+    date = Date.current - 3
+    ExchangeRate.create!(from_currency: "GBP", to_currency: "USD", date: date, rate: 1.5)
+    ExchangeRate.create!(from_currency: "GBP", to_currency: "USD", date: Date.current, rate: 0.75)
+    ExchangeRate.create!(from_currency: "JPY", to_currency: "USD", date: date, rate: 0.007)
+    accounts = [ [ "USD", 1000 ], [ "GBP", 400 ], [ "JPY", 10000 ], [ "INR", 20000 ] ].map do |currency, amount|
+      account = @user.family.accounts.create!(owner: @user, name: currency, accountable: Depository.new, currency: currency, balance: 0)
+      account.entries.create!(entryable: Transaction.new, name: "#{currency} purchase", currency: currency, amount: amount, date: date)
+      account
+    end
+    filter = { "account_ids" => accounts.map(&:id), "amount" => "500", "amount_operator" => "greater", "page_size" => 1 }
+    [ "date", "amount" ].each do |sort|
+      pages = [ 1, 2 ].map { |page| @function.call(filter.merge("sort_by" => sort, "page" => page)) }
+      assert_equal %w[GBP USD], pages.map { |page| page[:transactions].sole[:currency] }.sort
+      pages.each do |page|
+        assert_equal 2, page[:total_results]
+        assert_equal "$1,600.00", page[:total_expenses]
+        assert_equal [ "INR" ], page[:unconverted_currencies]
+      end
+    end
+    assert_equal "JPY", @function.call(filter.merge("amount_operator" => "less"))[:transactions].sole[:currency]
+    assert_equal "GBP", @function.call(filter.merge("amount_operator" => "equal", "amount" => "600"))[:transactions].sole[:currency]
+    default = @function.call(filter.except("amount", "amount_operator"))
+    assert_equal [ "INR" ], default[:unconverted_currencies]
+    assert_equal "$1,670.00", default[:total_expenses]
+    empty = @function.call(filter.merge("amount" => "99999"))
+    assert_empty empty[:transactions]
+    assert_equal [ "INR" ], empty[:unconverted_currencies]
+
+    # Account and transaction screens use the existing native-amount filter.
+    native = Transaction::Search.new(@user.family, filters: filter.except("page_size")).transactions_scope
+    assert_equal %w[INR JPY USD], native.pluck("entries.currency").sort
   end
 
   test "filters by account_ids and ignores inaccessible ids" do

@@ -6,6 +6,8 @@
                      form.object.public_send(currency_method)
                    end
    currency = Money::Currency.new(currency_value || options[:default_currency] || "USD")
+   localized = options[:precision_message].present?
+   currency_format = money_field_currency_format(currency, localized:)
    # A text input has no native min/max constraint, so the bounds the old
    # number_field enforced (the caller's, or these defaults) are handed to
    # money_field_controller, which checks the evaluated amount against them.
@@ -29,8 +31,8 @@
 
 <div class="form-field @container <%= options[:container_class] %>"
      data-controller="money-field"
-     data-money-field-separator-value="<%= currency.separator %>"
-     data-money-field-delimiter-value="<%= currency.delimiter %>"
+     data-money-field-separator-value="<%= currency_format[:separator] %>"
+     data-money-field-delimiter-value="<%= currency_format[:delimiter] %>"
      data-money-field-separator-currency-value="<%= currency.iso_code %>"
      <% if options[:precision].present? %> data-money-field-precision-value="<%= options[:precision] %>"<% end %>
      <% if options[:step].present? %> data-money-field-step-value="<%= options[:step] %>"<% end %>
@@ -43,6 +45,7 @@
      data-money-field-show-label-value="<%= t(".calculator_show") %>"
      data-money-field-hide-label-value="<%= t(".calculator_hide") %>"
      data-money-field-invalid-message-value="<%= t(".invalid_amount") %>"
+     <% if options[:precision_message] %> data-money-field-precision-message-value="<%= options[:precision_message] %>"<% end %>
      data-money-field-min-message-value="<%= t(".below_min", min: amount_min) %>"
      data-money-field-max-message-value="<%= t(".above_max", max: amount_max) %>">
   <% if options[:label_tooltip] %>
@@ -85,7 +88,9 @@
           inline: true,
           placeholder: amount_placeholder,
           inputmode: "decimal",
-          value: if options[:value]
+          value: if !options[:raw_value].nil?
+            options[:raw_value]
+          elsif options[:value]
             sprintf("%.#{options[:precision].presence || currency.default_precision}f", options[:value])
           elsif form.object && form.object.respond_to?(amount_method)
             val = form.object.public_send(amount_method)
@@ -136,7 +141,7 @@
              existing_action = currency_data.delete("action")
              currency_data["action"] = ["change->money-field#handleCurrencyChange", existing_action].compact.join(" ") %>
           <%= form.select currency_method,
-                        currency_picker_options_for_family(extra: currency.iso_code),
+                        money_field_currency_options(currency.iso_code, localized:),
                         { inline: true, selected: currency.iso_code },
                         {
                           class: "w-fit pr-5 disabled:text-subdued form-field__input",

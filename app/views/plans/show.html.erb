@@ -10,6 +10,10 @@
     <p class="text-sm text-secondary mt-1"><%= t(".subtitle") %></p>
   </header>
 
+  <% unless Current.user.guest? %>
+    <%= render DS::Link.new(text: t("purchase_pauses.title"), href: purchase_pauses_path, icon: "shopping-bag", variant: :secondary) %>
+  <% end %>
+
   <div class="grid grid-cols-1 @3xl:grid-cols-2 gap-4 items-stretch">
     <%= render "plans/budget_card", budget: @budget, top_budget_categories: @top_budget_categories, editable: @editable, switch_options: @switch_options %>
     <%= render "plans/goals_card", goals: @goals, summary: @goals_summary, linkable_account_count: @linkable_account_count, family_has_goals: @family_has_goals %>

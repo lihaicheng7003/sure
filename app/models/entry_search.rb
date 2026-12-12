@@ -27,6 +27,8 @@ class EntrySearch
     super(filters)
   end
 
+  ABSOLUTE_AMOUNT_SQL = Arel.sql("ABS(entries.amount)").freeze
+
   class << self
     def apply_search_filter(scope, search)
       return scope if search.blank?
@@ -47,21 +49,21 @@ class EntrySearch
       query
     end
 
-    def apply_amount_filter(scope, amount, amount_operator)
+    def apply_amount_filter(scope, amount, amount_operator, amount_sql: ABSOLUTE_AMOUNT_SQL)
       return scope if amount.blank? || amount_operator.blank?
 
-      query = scope
-
+      threshold = amount.to_d.abs
       case amount_operator
       when "equal"
-        query = query.where("ABS(ABS(entries.amount) - ?) <= 0.01", amount.to_f.abs)
+        tolerance = BigDecimal("0.01")
+        scope.where(amount_sql.between((threshold - tolerance)..(threshold + tolerance)))
       when "less"
-        query = query.where("ABS(entries.amount) < ?", amount.to_f.abs)
+        scope.where(amount_sql.lt(threshold))
       when "greater"
-        query = query.where("ABS(entries.amount) > ?", amount.to_f.abs)
+        scope.where(amount_sql.gt(threshold))
+      else
+        scope
       end
-
-      query
     end
 
     def apply_accounts_filter(scope, accounts, account_ids)

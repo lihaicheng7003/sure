@@ -6,13 +6,13 @@ class Assistant::FunctionToolCaller
 
   def initialize(functions = [])
     @functions = functions
+    @fulfilled = {}
   end
 
   def fulfill_requests(function_requests)
-    function_requests.map do |function_request|
-      result = execute(function_request)
-
-      ToolCall::Function.from_function_request(function_request, result)
+    requests = function_requests.group_by(&:call_id).map { |id, group| validated_request(id, group) }
+    requests.map do |request|
+      @fulfilled[request.call_id] ||= ToolCall::Function.from_function_request(request, execute(request))
     end
   end
 
@@ -21,6 +21,23 @@ class Assistant::FunctionToolCaller
   end
 
   private
+    def validated_request(id, group)
+      raise FunctionExecutionError, "Tool call has no ID" if id.blank?
+      if group.many? || @fulfilled.key?(id)
+        signatures = group.map { |request| [ request.function_name, arguments(request.function_args) ] }
+        previous = @fulfilled[id]
+        signatures << [ previous.function_name, arguments(previous.function_arguments) ] if previous
+        raise FunctionExecutionError, "Provider reused a tool call ID for a different request" if signatures.uniq.many?
+      end
+      group.first
+    end
+
+    def arguments(raw)
+      JSON.parse(ToolCall::Function.serialize_arguments(raw))
+    rescue JSON::ParserError
+      raw
+    end
+
     # Tool failures come back as data instead of raising, so one bad call no
     # longer aborts the whole turn. The hint steers the model toward a single
     # corrected retry (the system prompt pairs it with a retry-once rule).

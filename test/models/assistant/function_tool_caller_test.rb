@@ -39,6 +39,20 @@ class Assistant::FunctionToolCallerTest < ActiveSupport::TestCase
     assert_equal({}, result.function_result)
   end
 
+  test "reused IDs accept equivalent JSON and reject a different request before executing it" do
+    EchoFunction.any_instance.expects(:call).once.returns({ success: true })
+    request = ->(args) { FunctionRequest.new(id: "id", call_id: "id", function_name: "echo", function_args: args) }
+    result = @caller.fulfill_requests([ request.call('{"a":1,"b":2}') ]).sole
+    assert_same result, @caller.fulfill_requests([ request.call('{ "b":2, "a":1 }') ]).sole
+    assert_raises(Assistant::FunctionToolCaller::FunctionExecutionError) { @caller.fulfill_requests([ request.call('{"a":3}') ]) }
+  end
+
+  test "conflicting IDs in one batch are rejected before any tool runs" do
+    EchoFunction.any_instance.expects(:call).never
+    requests = [ 1, 2 ].map { |value| FunctionRequest.new(id: "id", call_id: "id", function_name: "echo", function_args: { value: value }.to_json) }
+    assert_raises(Assistant::FunctionToolCaller::FunctionExecutionError) { @caller.fulfill_requests(requests) }
+  end
+
   test "treats nil arguments as an empty argument set" do
     request = FunctionRequest.new(
       id: "call_3", call_id: "call_3", function_name: "echo",

@@ -19,7 +19,7 @@
     </h3>
     <div class="flex flex-wrap items-center gap-2">
       <span class="text-sm text-secondary">
-        <%= entry.date ? I18n.l(entry.date, format: :long) : "—" %>
+        <%= entry.date_in_database ? l(entry.date_in_database, format: :long) : "—" %>
       </span>
       <% if entry.transaction.pending? %>
         <%= render DS::Pill.new(
@@ -32,5 +32,13 @@
       <% end %>
       <%= render "transactions/reconcile_badge", entry: entry %>
     </div>
+    <% if entry.errors.any? %>
+      <div role="alert">
+        <%= render "shared/form_errors", model: entry %>
+        <% if entry.errors[:date].any? && entry.date_in_database %>
+          <p class="text-sm text-secondary"><%= t("transactions.show.date_unchanged", date: l(entry.date_in_database, format: :long)) %></p>
+        <% end %>
+      </div>
+    <% end %>
   </div>
 </div>

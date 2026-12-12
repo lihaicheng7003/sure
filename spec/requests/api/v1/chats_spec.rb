@@ -279,18 +279,18 @@ RSpec.describe 'API V1 Chats', type: :request do
   path '/api/v1/chats/{chat_id}/messages/retry' do
     parameter name: :chat_id, in: :path, type: :string, required: true, description: 'Chat ID'
 
-    post 'Retry the last assistant response' do
+    post 'Retry the failed response to the latest user message' do
       tags 'Chat Messages'
       security [ { apiKeyAuth: [] } ]
       produces 'application/json'
 
       let(:chat_id) { chat.id }
 
-      response '202', 'retry started' do
+      response '202', 'retry accepted with the assistant message ID, including an existing reply recovered from saved operations' do
         schema '$ref' => '#/components/schemas/RetryResponse'
 
         before do
-          allow_any_instance_of(AssistantMessage).to receive(:valid?).and_return(true)
+          chat.messages.where(type: 'AssistantMessage').ordered.last.update!(status: :failed)
         end
 
         run_test!
@@ -304,7 +304,7 @@ RSpec.describe 'API V1 Chats', type: :request do
         run_test!
       end
 
-      response '422', 'no assistant message available' do
+      response '422', 'no failed response to retry, or a reply is already pending' do
         schema '$ref' => '#/components/schemas/ErrorResponse'
 
         let(:chat) do

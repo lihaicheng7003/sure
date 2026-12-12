@@ -31,6 +31,7 @@ class TransfersController < ApplicationController
     @readable_account_ids = Account.accessible_by(Current.user).where(id: endpoint_ids).distinct.pluck(:id)
     writable_endpoint_count = Account.writable_by(Current.user).where(id: endpoint_ids).distinct.count
     both_endpoints_writable = endpoint_ids.size == 2 && writable_endpoint_count == 2
+    @can_confirm_review = both_endpoints_writable && @transfer.needs_review? && @transfer.ready_to_confirm?
     @can_mark_as_recurring_transfer = !Current.family.recurring_transactions_disabled? && both_endpoints_writable
     @can_switch_investment_contribution = both_endpoints_writable && @transfer.investment_contribution_switchable?
   end
@@ -105,7 +106,7 @@ class TransfersController < ApplicationController
     Transfer.transaction do
       # The transfer row before any leg, the order unlinking, confirm! and
       # Entry#unsplit! take them in, so an edit racing an unlink cannot deadlock.
-      Transfer.lock.find(@transfer.id)
+      @transfer.lock!
       update_transfer_status
       update_transfer_fees_and_amount
       update_transfer_details
@@ -118,11 +119,14 @@ class TransfersController < ApplicationController
       format.turbo_stream do
         # The switch moves the amount in or out of the page's expense totals,
         # which the row replacements in update.turbo_stream would leave stale.
-        if transfer_update_params.key?(:investment_contribution)
+        if transfer_update_params.key?(:investment_contribution) || @transfer.saved_change_to_status?(from: "needs_review")
           stream_redirect_to(request.referer.presence || transactions_url)
         end
       end
     end
+  rescue ActiveRecord::RecordInvalid => error
+    raise unless error.record == @transfer && transfer_update_params[:status] == "confirmed"
+    redirect_back_or_to transactions_path, alert: error.record.errors.full_messages.to_sentence, status: :see_other
   end
 
   def update_tags

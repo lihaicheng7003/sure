@@ -156,11 +156,6 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     end
 
     return render_validation_error(INVALID_NATURE_MESSAGE) if invalid_nature?
-    # The web UI hides amount and nature on a transfer: one leg alone cannot
-    # change them without breaking Transfer#transfer_has_opposite_amounts.
-    if @entry.transaction.transfer && transfer_amount_changed?
-      return render_validation_error("A transfer's amount and nature cannot be changed through one of its transactions")
-    end
     return render_validation_error("tag_ids must be an array of tag ids") if malformed_tag_ids?
     return render_validation_error("Unknown tag id") if tags_provided? && unknown_tag_ids?
     return render_validation_error("Unknown category id") if unknown_category_id?
@@ -170,7 +165,7 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     updated = false
 
     Entry.transaction do
-      if @entry.update(entry_params_for_update)
+      if @entry.update_transaction_details(entry_params_for_update)
         sync_needed = @entry.saved_changes_affect_balances?
 
         # Handle tags separately - only when explicitly provided in the request
@@ -189,11 +184,15 @@ class Api::V1::TransactionsController < Api::V1::BaseController
         updated = true
         render :show
       else
-        render json: {
-          error: "validation_failed",
-          message: "Transaction could not be updated",
-          errors: @entry.errors.full_messages
-        }, status: :unprocessable_entity
+        if @entry.errors.of_kind?(:base, :matched_transfer_amount)
+          render_validation_error("A transfer's amount and nature cannot be changed through one of its transactions")
+        else
+          render json: {
+            error: "validation_failed",
+            message: "Transaction could not be updated",
+            errors: @entry.errors.full_messages
+          }, status: :unprocessable_entity
+        end
         raise ActiveRecord::Rollback
       end
     end
@@ -545,11 +544,6 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     def invalid_nature?
       nature = transaction_params[:nature]
       nature.present? && NATURES.exclude?(nature.to_s.downcase)
-    end
-
-    def transfer_amount_changed?
-      amount = entry_params_for_update[:amount]
-      amount.present? && amount.to_d != @entry.amount
     end
 
     def calculate_signed_amount(amount = transaction_params[:amount].to_f)

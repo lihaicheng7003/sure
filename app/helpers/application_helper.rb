@@ -154,7 +154,7 @@ module ApplicationHelper
         path: plan_path,
         icon: "compass",
         icon_custom: false,
-        active: page_active?(plan_path) || page_active?(budgets_path) || page_active?(goals_path),
+        active: page_active?(plan_path) || page_active?(budgets_path) || page_active?(goals_path) || page_active?(purchase_pauses_path),
         preview: true
       }
     else
@@ -234,6 +234,19 @@ module ApplicationHelper
     return Money::Currency.as_options.map(&:iso_code) unless family
 
     family.enabled_currency_codes(extra:)
+  end
+
+  def money_field_currency_format(currency, localized:)
+    format = { step: currency.step, symbol: currency.symbol, separator: currency.separator, delimiter: currency.delimiter }
+    return format unless localized
+
+    format.merge(Money.new(0, currency).format_options.slice(:separator, :delimiter))
+  end
+
+  def money_field_currency_options(selected_currency, localized: false)
+    currency_picker_options_for_family(extra: selected_currency).map do |code|
+      [ code, code, { data: money_field_currency_format(Money::Currency.new(code), localized:) } ]
+    end
   end
 
   def currency_label(currency_or_code)

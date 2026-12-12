@@ -527,6 +527,11 @@ Rails.application.routes.draw do
     end
   end
 
+  resources :purchase_pauses, only: %i[index new create show edit update] do
+    match :expenses, on: :member, via: %i[get post]
+    patch :correct_estimate, on: :member
+  end
+
   resources :goals do
     member do
       patch :pause

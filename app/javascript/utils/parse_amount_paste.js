@@ -1,5 +1,4 @@
-import { parseGroupedWholeNumber } from "utils/evaluate_amount_expression"
-import parseLocaleFloat from "utils/parse_locale_float"
+import { parseGroupedWholeNumber, ungroupInteger } from "utils/evaluate_amount_expression"
 
 // The currency symbols carried by config/currencies.yml, restricted to the
 // ones that contain no letters. A letter-bearing marker ("kr", "R$", "USD")
@@ -19,10 +18,21 @@ const GROUPED_NUMBER = /^([+-]?)(\d[\d.,\u0020\u00a0\u202f]*)$/
 // the one shape that reads both ways: a thousands group or three decimals. Any
 // other shape already says which separator is the decimal one, so a separator
 // hint is only applied here; forcing it onto "$1,234.56" pasted into a euro
-// field would read 1.23456. The unhinted heuristic in parse_locale_float.js is
-// narrower on purpose: it picks one reading (only a comma before three digits
-// is grouping), while this marks every shape a hint should settle.
-const AMBIGUOUS_SEPARATOR = /^[^.,]*[.,]\d{3}$/
+// field would read 1.23456. With no hint a single dot is a decimal point.
+const AMBIGUOUS_SEPARATOR = /^\d+([.,])\d{3}$/
+
+function pastedDecimal(digits, separator) {
+  if (/^\d+$/.test(digits)) return digits
+  const grouped = ungroupInteger(digits)
+  if (grouped !== null && digits.match(AMBIGUOUS_SEPARATOR)?.[1] !== (separator || ".")) return grouped
+
+  const decimal = digits.match(/^(.*)([.,])(\d*)$/)
+  if (!decimal) return null
+  const [, integer, point, fraction] = decimal
+  if (integer.includes(point)) return null
+  const whole = /^\d+$/.test(integer) ? integer : ungroupInteger(integer)
+  return whole === null ? null : `${whole}.${fraction}`
+}
 
 const stripCurrency = (value) =>
   value
@@ -30,21 +40,18 @@ const stripCurrency = (value) =>
     .replace(new RegExp(`\\s*${CURRENCY_SYMBOL}$`), "")
     .trim()
 
-// Parses text pasted into a money field, or returns null when the text is not
-// an amount at all.
+// Returns the pasted amount as decimal text so even a grouped price keeps
+// every digit when it is submitted.
 //
-// parseLocaleFloat coerces anything it cannot read to 0, which is unsafe for a
-// paste: "$1,234.56", "USD 500" and "abc" would all silently overwrite the
-// field with 0. So the text is matched against a strict grammar first — an
-// optional sign, an optional currency symbol on either side, and a number —
-// and anything else returns null so the browser handles the paste.
+// Accept an optional sign, an optional currency symbol on either side, and a
+// number. Leave other clipboard content to the browser.
 //
 // The sign is read before the currency is stripped, because it can sit on
 // either side of the symbol ("-$500", "$-500"), and because a negative that is
 // only recognised after stripping would post a debit as a credit. Amounts
 // wrapped in parentheses are negative, the convention used by most statement
 // exports, and the symbol may sit outside them ("$(1,200.00)").
-export default function parseAmountPaste(text, options = {}) {
+export function parseAmountPasteText(text, options = {}) {
   const trimmed = typeof text === "string" ? text.trim() : ""
   if (trimmed === "") return null
 
@@ -74,16 +81,20 @@ export default function parseAmountPaste(text, options = {}) {
   // is left to the browser instead of being rounded.
   const { separator, precision } = options
   if (precision === 0 && /[.,]/.test(match[2])) {
-    const whole = parseGroupedWholeNumber(match[2])
+    const whole = parseGroupedWholeNumber(
+      match[2], options.exactMaximum, options.exactMaximum ? options.delimiter : undefined,
+    )
     if (whole === null) return null
-    return negative ? -whole : whole
+    return negative ? `-${whole}` : String(whole)
   }
 
-  const parsed = parseLocaleFloat(
-    match[2],
-    AMBIGUOUS_SEPARATOR.test(match[2]) ? { separator } : {},
-  )
-  if (!Number.isFinite(parsed)) return null
+  const digits = pastedDecimal(match[2], separator)
+  if (digits === null || !Number.isFinite(Number(digits))) return null
 
-  return negative ? -Math.abs(parsed) : parsed
+  return negative ? `-${digits}` : digits
+}
+
+export default function parseAmountPaste(text, options) {
+  const digits = parseAmountPasteText(text, options)
+  return digits === null ? null : Number(digits)
 }

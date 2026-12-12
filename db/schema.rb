@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_03_000000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pgcrypto"
@@ -1742,11 +1742,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
     t.boolean "debug", default: false
     t.string "provider_id"
     t.boolean "reasoning", default: false
+    t.uuid "reply_to_id"
     t.string "status", default: "complete", null: false
     t.jsonb "tool_call_rounds", default: [], null: false
     t.string "type", null: false
     t.datetime "updated_at", null: false
     t.index ["chat_id"], name: "index_messages_on_chat_id"
+    t.index ["reply_to_id"], name: "index_messages_on_reply_to_id"
   end
 
   create_table "mobile_devices", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -2018,6 +2020,36 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
     t.index ["provider_key", "period"], name: "index_provider_request_counts_on_provider_key_and_period", unique: true
   end
 
+  create_table "purchase_pause_submissions", primary_key: ["user_id", "form_key"], force: :cascade do |t|
+    t.uuid "form_key", null: false
+    t.uuid "purchase_pause_id", null: false
+    t.uuid "user_id", null: false
+    t.index ["purchase_pause_id"], name: "index_purchase_pause_submissions_on_purchase_pause_id"
+  end
+
+  create_table "purchase_pauses", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "currency", null: false
+    t.date "declined_on"
+    t.uuid "entry_id"
+    t.decimal "estimated_amount", precision: 23, scale: 8, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.string "name", limit: 200, null: false
+    t.text "reason"
+    t.date "review_on", null: false
+    t.string "status", default: "cooling", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "user_id", null: false
+    t.index "user_id, lower((name)::text)", name: "index_purchase_pauses_on_open_name", unique: true, where: "((status)::text = ANY ((ARRAY['cooling'::character varying, 'planned'::character varying])::text[]))"
+    t.index ["entry_id"], name: "index_purchase_pauses_on_entry_id"
+    t.index ["user_id", "declined_on"], name: "index_purchase_pauses_on_user_id_and_declined_on", where: "(declined_on IS NOT NULL)"
+    t.index ["user_id", "status", "review_on"], name: "index_purchase_pauses_on_user_id_and_status_and_review_on"
+    t.check_constraint "(status::text = 'declined'::text) = (declined_on IS NOT NULL)", name: "purchase_pauses_declined_date"
+    t.check_constraint "entry_id IS NULL OR status::text = 'purchased'::text", name: "purchase_pauses_purchased_entry"
+    t.check_constraint "estimated_amount > 0::numeric", name: "purchase_pauses_positive_amount"
+    t.check_constraint "status::text = ANY (ARRAY['cooling'::character varying, 'planned'::character varying, 'declined'::character varying, 'purchased'::character varying]::text[])", name: "purchase_pauses_valid_status"
+  end
+
   create_table "push_deliveries", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
     t.datetime "attempted_at"
     t.datetime "created_at", null: false
@@ -2176,6 +2208,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
     t.check_constraint "(status::text = 'scheduled'::text) = (closed_at IS NULL)", name: "chk_recurring_occurrences_closed_state"
     t.check_constraint "closed_source IS NULL OR (closed_source::text = ANY (ARRAY['auto'::character varying::text, 'user'::character varying::text]))", name: "chk_recurring_occurrences_closed_source"
     t.check_constraint "status::text = ANY (ARRAY['scheduled'::character varying::text, 'paid'::character varying::text, 'skipped'::character varying::text, 'missed'::character varying::text])", name: "chk_recurring_occurrences_status"
+  end
+
+  create_table "recurring_payment_receipt_messages", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.boolean "default_occurrence", null: false
+    t.uuid "recurring_payment_receipt_id", null: false
+    t.uuid "source_message_id", null: false
+    t.index ["recurring_payment_receipt_id"], name: "idx_payment_receipt_messages_receipt"
+    t.index ["source_message_id", "recurring_payment_receipt_id"], name: "idx_payment_receipt_messages_once", unique: true
+  end
+
+  create_table "recurring_payment_receipts", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
+    t.decimal "amount", precision: 19, scale: 4, null: false
+    t.datetime "created_at", null: false
+    t.date "due_on", null: false
+    t.uuid "idempotency_key"
+    t.date "paid_on", null: false
+    t.uuid "recurring_occurrence_id", null: false
+    t.boolean "settled", null: false
+    t.datetime "updated_at", null: false
+    t.uuid "user_id", null: false
+    t.index ["recurring_occurrence_id"], name: "index_recurring_payment_receipts_on_recurring_occurrence_id"
+    t.index ["user_id", "idempotency_key"], name: "idx_recurring_payment_receipts_user_key", unique: true, where: "(idempotency_key IS NOT NULL)"
+    t.index ["user_id"], name: "index_recurring_payment_receipts_on_user_id"
   end
 
   create_table "recurring_price_changes", id: :uuid, default: -> { "gen_random_uuid()" }, force: :cascade do |t|
@@ -3292,6 +3347,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
   add_foreign_key "mercury_accounts", "mercury_items"
   add_foreign_key "mercury_items", "families"
   add_foreign_key "messages", "chats"
+  add_foreign_key "messages", "messages", column: "reply_to_id", on_delete: :nullify
   add_foreign_key "mobile_devices", "users"
   add_foreign_key "monobank_accounts", "monobank_items"
   add_foreign_key "monobank_items", "families"
@@ -3307,6 +3363,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
   add_foreign_key "plaid_items", "families"
   add_foreign_key "plaid_items", "users", column: "owner_id", on_delete: :nullify
   add_foreign_key "properties", "tags", column: "cost_tag_id", on_delete: :nullify
+  add_foreign_key "purchase_pause_submissions", "purchase_pauses", on_delete: :cascade
+  add_foreign_key "purchase_pause_submissions", "users", on_delete: :cascade
+  add_foreign_key "purchase_pauses", "entries", on_delete: :nullify
+  add_foreign_key "purchase_pauses", "users", on_delete: :cascade
   add_foreign_key "push_deliveries", "insights"
   add_foreign_key "push_subscriptions", "users"
   add_foreign_key "questrade_accounts", "questrade_items"
@@ -3319,6 +3379,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_27_120000) do
   add_foreign_key "recurring_match_rejections", "recurring_transactions", on_delete: :cascade
   add_foreign_key "recurring_occurrences", "families", on_delete: :cascade
   add_foreign_key "recurring_occurrences", "recurring_transactions", on_delete: :cascade
+  add_foreign_key "recurring_payment_receipt_messages", "messages", column: "source_message_id", on_delete: :cascade
+  add_foreign_key "recurring_payment_receipt_messages", "recurring_payment_receipts", on_delete: :cascade
+  add_foreign_key "recurring_payment_receipts", "recurring_occurrences", on_delete: :cascade
+  add_foreign_key "recurring_payment_receipts", "users", on_delete: :cascade
   add_foreign_key "recurring_price_changes", "entries", on_delete: :nullify
   add_foreign_key "recurring_price_changes", "recurring_transactions", on_delete: :cascade
   add_foreign_key "recurring_transactions", "accounts", column: "destination_account_id", on_delete: :cascade

@@ -54,6 +54,7 @@ class Assistant::Function::CreateRule < Assistant::Function
     return error("invalid_rule", "The rule was not saved.", problems: problems) if problems.any?
 
     rule.save!
+    saved = true
 
     {
       success: true,
@@ -62,6 +63,6 @@ class Assistant::Function::CreateRule < Assistant::Function
       message: "Rule saved inactive. Check the preview, then call apply_rule with its preview_token to activate it."
     }
   rescue Rule::SafeRegex::TimeoutError
-    regex_timeout_error(rule, "The rule was saved inactive.")
+    regex_timeout_error(rule, "The rule was saved inactive.").merge(rule_saved: saved == true)
   end
 end

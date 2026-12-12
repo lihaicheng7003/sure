@@ -1,4 +1,4 @@
-<%# locals: (pagy:) %>
+<%# locals: (pagy:, form: nil) %>
 
 <nav class="flex w-full items-center justify-between">
   <%# min-w-0 so the series pill can actually shrink below its content width;
@@ -6,8 +6,7 @@
   <div class="flex min-w-0 items-center gap-1 mr-3">
     <div>
       <% if pagy.prev %>
-        <%= link_to pagy_url_for(pagy, pagy.prev),
-              data: { turbo_frame: :_top },
+        <%= pagination_page pagy, pagy.prev, form: form,
               class: "inline-flex items-center p-2 text-sm font-medium text-secondary hover:border-secondary hover:text-secondary" do %>
           <%= icon("chevron-left") %>
         <% end %>
@@ -33,14 +32,12 @@
           <span class="inline-flex sm:hidden shrink-0 items-center px-2 py-1 text-sm font-medium text-secondary" aria-hidden="true">...</span>
         <% end %>
         <% if series_item.is_a?(Integer) %>
-          <%= link_to pagy_url_for(pagy, series_item),
-                data: { turbo_frame: :_top },
+          <%= pagination_page pagy, series_item, form: form,
                 class: class_names("rounded-md px-2 py-1 shrink-0 items-center text-sm font-medium text-secondary hover:border-secondary hover:text-secondary", mobile_state == :visible ? "inline-flex" : "hidden sm:inline-flex") do %>
             <%= series_item %>
           <% end %>
         <% elsif series_item.is_a?(String) %>
-          <%= link_to pagy_url_for(pagy, series_item),
-                data: { turbo_frame: :_top },
+          <%= pagination_page pagy, series_item, form: form,
                 class: "rounded-md px-2 py-1 bg-container border border-secondary shadow-xs inline-flex shrink-0 items-center text-sm font-medium text-primary" do %>
             <%= series_item %>
           <% end %>
@@ -51,8 +48,7 @@
     </div>
     <div>
       <% if pagy.next %>
-        <%= link_to pagy_url_for(pagy, pagy.next),
-              data: { turbo_frame: :_top },
+        <%= pagination_page pagy, pagy.next, form: form,
               class: "inline-flex items-center p-2 text-sm font-medium text-secondary hover:border-secondary hover:text-secondary" do %>
           <%= icon("chevron-right") %>
         <% end %>
@@ -66,7 +62,8 @@
   <div class="flex items-center gap-4">
     <%= select_tag :per_page,
                    options_for_select(["10", "20", "30", "50", "100"], pagy.limit),
-                   data: { controller: "selectable-link" },
+                   form: form,
+                   data: form ? { controller: "submit-form", submit_form_form_id_value: form, action: "change->submit-form#submit" } : { controller: "selectable-link" },
                    class: "py-1.5 pr-8 text-sm text-primary font-medium bg-container-inset border border-secondary rounded-lg focus:border-secondary focus:ring-secondary focus-visible:ring-secondary" %>
   </div>
 </nav>

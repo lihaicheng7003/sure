@@ -203,15 +203,28 @@ class Transaction::Search
   attr_reader :family, :accessible_account_ids
 
   # Initialize a transaction search with optional filters and accessible accounts
-  def initialize(family, filters: {}, accessible_account_ids: nil)
+  def initialize(family, filters: {}, accessible_account_ids: nil, family_currency_amounts: false)
     @family = family
     @accessible_account_ids = accessible_account_ids
+    @family_currency_amounts = family_currency_amounts
     super(filters)
   end
 
   # Get the filtered transactions scope based on all applied filters
   def transactions_scope
-    @transactions_scope ||= begin
+    @transactions_scope ||= EntrySearch.apply_amount_filter(scope_before_amount, amount, amount_operator,
+      amount_sql: @family_currency_amounts ? family_amount_sql : EntrySearch::ABSOLUTE_AMOUNT_SQL)
+  end
+
+  # An unpriced row cannot pass a converted threshold. Its currency still
+  # matters to callers reporting which transactions could not be evaluated.
+  def unconverted_currencies
+    currencies = scope_before_amount.distinct.pluck("entries.currency")
+    ExchangeRate.currencies_without_rate(currencies, to: family.currency).sort
+  end
+
+  private def scope_before_amount
+    @scope_before_amount ||= begin
       # This already joins entries + accounts. To avoid expensive double-joins, don't join them again (causes full table scan)
       query = family.transactions.merge(Entry.excluding_split_parents)
 
@@ -229,11 +242,20 @@ class Transaction::Search
       query = apply_attachment_status_filter(query, attachment_status)
       query = EntrySearch.apply_search_filter(query, search)
       query = EntrySearch.apply_date_filters(query, start_date, end_date)
-      query = EntrySearch.apply_amount_filter(query, amount, amount_operator)
       query = EntrySearch.apply_accounts_filter(query, accounts, account_ids)
 
       query
     end
+  end
+
+  def transactions_by_amount(ascending:)
+    amount = family_amount_sql
+    native_amount = EntrySearch::ABSOLUTE_AMOUNT_SQL
+    transactions_scope.order(
+      (ascending ? amount.asc : amount.desc).nulls_last,
+      Arel.sql("entries.currency ASC"), ascending ? native_amount.asc : native_amount.desc,
+      Arel.sql("entries.date DESC, entries.id DESC")
+    )
   end
 
   # Compute totals for the specific search, excluding tax-advantaged accounts
@@ -291,6 +313,7 @@ class Transaction::Search
     [
       family.id,
       family.currency,
+      @family_currency_amounts,
       Digest::SHA256.hexdigest(attributes.sort.to_h.to_json), # cached by filters
       family.entries_cache_version,
       ExchangeRate.updated_at_version, # a rate stored later can complete the totals

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "timeout"
 
 class FamilyMerchantTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
@@ -162,15 +163,16 @@ class FamilyMerchantConcurrencyTest < ActiveSupport::TestCase
 
     begin
       writer = Thread.new do
-        ActiveRecord::Base.connection_pool.with_connection do
+        ActiveRecord::Base.connection_pool.with_connection do |connection|
           ActiveRecord::Base.transaction do
             FamilyMerchant.create!(family: @family, name: name)
-            writer_inserted << true
+            writer_inserted << connection.select_value("SELECT pg_backend_pid()")
             release_writer.pop
           end
         end
       end
 
+      writer_pid = Timeout.timeout(10) { writer_inserted.pop }
       reader = Thread.new do
         ActiveRecord::Base.connection_pool.with_connection do |connection|
           reader_pid << connection.select_value("SELECT pg_backend_pid()")
@@ -184,30 +186,15 @@ class FamilyMerchantConcurrencyTest < ActiveSupport::TestCase
         end
       end
 
-      writer_inserted.pop
-      pid = reader_pid.pop.to_i
-
-      # Wait until Postgres itself reports the reader blocked on a lock, proving
-      # it reached the INSERT (not the early find_by return) and is genuinely
-      # waiting on the writer's uncommitted row -- only then is releasing the
-      # writer guaranteed to exercise the RecordNotUnique/savepoint path rather
-      # than a RecordInvalid from a stale read, or no conflict at all.
-      deadline = Time.current + 10.seconds
-      wait_event_type = nil
-      loop do
-        wait_event_type = ActiveRecord::Base.connection.select_value(
-          "SELECT wait_event_type FROM pg_stat_activity WHERE pid = #{pid}"
-        )
-        break if wait_event_type == "Lock" || Time.current > deadline || !reader.alive?
-        sleep 0.01
-      end
-
-      unless wait_event_type == "Lock"
-        # The reader finished (or died) before ever blocking on the lock --
-        # most likely it took the early find_by return because the writer's
-        # insert became visible too soon, rather than genuine CI slowness.
-        diagnosis = reader.alive? ? "timed out waiting" : "the reader thread already finished (status: #{reader.status.inspect})"
-        flunk "reader never blocked on the unique index (wait_event_type=#{wait_event_type.inspect}); #{diagnosis}; the race wasn't reproduced"
+      pid = Timeout.timeout(10) { reader_pid.pop }
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+      # Release the writer only once its uncommitted insert actually blocks
+      # this reader. Each poll needs the database's current lock state.
+      ActiveRecord::Base.uncached do
+        until ActiveRecord::Base.connection.select_value("SELECT #{Integer(writer_pid)} = ANY(pg_blocking_pids(#{Integer(pid)}))")
+          flunk "reader finished before waiting for the writer" if reader.join(0.01)
+          flunk "reader did not wait for the writer's insert" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        end
       end
 
       release_writer << true

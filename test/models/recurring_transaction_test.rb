@@ -1570,17 +1570,18 @@ class RecurringTransactionTest < ActiveSupport::TestCase
   test "Cleaner does not let a transfer allocated to another series keep a stale series alive" do
     source = @account
     destination = accounts(:credit_card)
-    stale = RecurringTransaction.create_from_transfer(build_transfer_between(source, destination, Date.new(2026, 1, 1)))
-    live = RecurringTransaction.create_from_transfer(build_transfer_between(source, destination, Date.new(2026, 1, 2)))
+    anchor = 1.year.ago.to_date.beginning_of_month
+    stale = RecurringTransaction.create_from_transfer(build_transfer_between(source, destination, anchor))
+    live = RecurringTransaction.create_from_transfer(build_transfer_between(source, destination, anchor.next_day))
     stale.update!(last_occurrence_date: 7.months.ago.to_date)
     live.update!(last_occurrence_date: Date.current)
 
     # The stopped series' tolerance window still covers the live series' day.
     recent = 1.month.ago.to_date.beginning_of_month + 1.day
     entry = build_transfer_between(source, destination, recent).outflow_transaction.entry
-    occurrence = live.recurring_occurrences.create!(
-      family: @family, original_due_on: recent, due_on: recent, expected_amount: live.amount, currency: "USD", status: "scheduled"
-    )
+    occurrence = live.recurring_occurrences.find_or_create_by!(original_due_on: recent) do |scheduled|
+      scheduled.assign_attributes(family: @family, due_on: recent, expected_amount: live.amount, currency: "USD")
+    end
     occurrence.allocations.create!(
       entry: entry, allocated_amount: live.amount, currency: "USD", state: "confirmed", source: "auto_matched"
     )

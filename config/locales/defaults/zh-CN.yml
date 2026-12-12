@@ -7,6 +7,15 @@ zh-CN:
       close: 关闭
   global:
     expand: 展开
+  clipboard:
+    copied: 已复制
+    copy_invite_code: 复制邀请码
+    copy_invitation_link: 复制邀请链接
+    copy_mfa_secret: 复制设置密钥
+    manual_copy:
+      title: 手动复制
+      instructions: 选中文本后，使用键盘快捷键或长按菜单复制。
+      text: 要复制的文本
   mcp:
     errors:
       invalid_session_id: 无效的 MCP 会话 ID

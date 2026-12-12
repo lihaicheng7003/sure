@@ -1,7 +1,8 @@
 class Assistant::HistoryTrimmer
-  def initialize(messages, max_tokens:)
+  def initialize(messages, max_tokens:, keep_latest: true)
     @messages = messages || []
     @max_tokens = max_tokens.to_i
+    @keep_latest = keep_latest
   end
 
   def call
@@ -12,9 +13,10 @@ class Assistant::HistoryTrimmer
 
     group_tool_pairs(@messages).reverse_each.with_index do |group, index|
       group_tokens = Assistant::TokenEstimator.estimate(group)
+      group_tokens += group.size unless @keep_latest # allow for JSON separators in a hard input budget
       # The newest group always survives: dropping it would discard the very
       # message the model is being asked to answer.
-      break if index.positive? && tokens + group_tokens > @max_tokens
+      break if tokens + group_tokens > @max_tokens && (index.positive? || !@keep_latest)
 
       kept.unshift(*group)
       tokens += group_tokens

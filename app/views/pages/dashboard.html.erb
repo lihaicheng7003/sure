@@ -58,6 +58,9 @@
 <% end %>
 
 <%= turbo_frame_tag "dashboard_sections", target: "_top" do %>
+  <% if @purchase_pause_summary %>
+    <%= render "purchase_pauses/overview", summary: @purchase_pause_summary, dashboard: true %>
+  <% end %>
   <%= render "shared/exchange_rate_notes", family: Current.family, classes: "mb-4" %>
 
   <% if accessible_accounts.any? %>
