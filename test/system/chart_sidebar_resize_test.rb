@@ -166,7 +166,8 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
   # narrows. A stretched drawing would keep the starting labels across such a
   # step, overlapping or needlessly cut back until the end: it redraws then.
   test "the bar chart shows the labels that fit its width on every frame of a sidebar animation" do
-    page.driver.browser.manage.window.resize_to(1400, 900)
+    # Allow the full year to fit even with a wide system sans-serif font.
+    page.driver.browser.manage.window.resize_to(1512, 900)
     visit root_path
     bar = "#main [data-controller~='bar-chart']"
     assert_selector "#{bar} svg"
