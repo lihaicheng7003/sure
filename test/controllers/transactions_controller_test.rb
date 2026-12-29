@@ -781,7 +781,7 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
     original_date = 5.days.ago.to_date
     @entry.update!(date: original_date)
 
-    Account.any_instance.expects(:sync_later).with(window_start_date: original_date)
+    Account.any_instance.expects(:sync_later).with(window_start_date: original_date, fresh_balance: true)
 
     patch transaction_url(@entry), params: {
       entry: { date: 2.days.ago.to_date, entryable_type: @entry.entryable_type }

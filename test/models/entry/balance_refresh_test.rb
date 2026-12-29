@@ -71,6 +71,28 @@ class Entry::BalanceRefreshTest < ActiveSupport::TestCase
   end
 
   %i[before after].each do |order|
+    test "cancelling a family sync started #{order} an entry edit preserves its balance refresh" do
+      entry = @from.entries.create!(name: "Lunch", date: Date.yesterday, amount: 10, currency: "USD", entryable: Transaction.new)
+      entry.sync_account_later
+      perform_enqueued_jobs(only: SyncJob)
+      assert_equal 890, @from.reload.balance
+
+      family_sync = @family.syncs.create!(window_start_date: Date.current)
+      family_sync.perform if order == :before
+      entry.update!(amount: 25)
+      entry.sync_account_later
+      family_sync.perform if order == :after
+
+      pending = family_sync.children.find_by!(syncable: @from)
+      assert pending.pending?
+      assert family_sync.request_cancel!
+      assert pending.reload.stale?
+      perform_enqueued_jobs(only: SyncJob)
+      assert_equal 875, @from.reload.balance
+      assert_equal 875, @from.balances.find_by!(date: Date.yesterday).end_balance
+      assert_empty @from.syncs.incomplete
+    end
+
     test "cancelling family sync started #{order} deletion preserves queued balance changes" do
       family_sync = @family.syncs.create!(window_start_date: Date.current)
       family_sync.perform if order == :before

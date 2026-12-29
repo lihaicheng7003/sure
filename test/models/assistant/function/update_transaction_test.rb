@@ -477,7 +477,7 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
 
   test "syncs the account from the old date when the date moves later" do
     old_date = @transaction.entry.date
-    Account.any_instance.expects(:sync_later).with(window_start_date: old_date).once
+    Account.any_instance.expects(:sync_later).with(window_start_date: old_date, fresh_balance: true).once
 
     result = @function.call("confirmed" => true, "id" => @transaction.id, "date" => Date.current.iso8601)
 
@@ -486,7 +486,7 @@ class Assistant::Function::UpdateTransactionTest < ActiveSupport::TestCase
 
   test "syncs the account from the new date when the date moves earlier" do
     new_date = 10.days.ago.to_date
-    Account.any_instance.expects(:sync_later).with(window_start_date: new_date).once
+    Account.any_instance.expects(:sync_later).with(window_start_date: new_date, fresh_balance: true).once
 
     result = @function.call("confirmed" => true, "id" => @transaction.id, "date" => new_date.iso8601)
 

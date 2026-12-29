@@ -433,7 +433,7 @@ class Transfer < ApplicationRecord
         next unless entry && Entry.exists?(entry.id) && principal_only_loan?(entry.account)
 
         begin
-          entry.sync_account_later(fresh_balance: true)
+          entry.sync_account_later
         rescue StandardError => e
           # The unlink committed. Do not abort the other after-commit refreshes.
           Rails.logger.error("Failed to queue loan refresh for account #{entry.account_id} (#{e.class})")

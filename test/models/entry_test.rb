@@ -44,7 +44,7 @@ class EntryTest < ActiveSupport::TestCase
     entry.lock_saved_attributes!
     entry.mark_user_modified!
 
-    entry.account.expects(:sync_later).with(window_start_date: original_date)
+    entry.account.expects(:sync_later).with(window_start_date: original_date, fresh_balance: true)
     entry.sync_account_later
   end
 
@@ -371,7 +371,7 @@ class EntryTest < ActiveSupport::TestCase
     entries = [ create_transaction(account: account), create_transaction(account: account) ]
     new_date = 3.days.from_now.to_date
 
-    Account.any_instance.expects(:sync_later).with(window_start_date: Date.current).once
+    Account.any_instance.expects(:sync_later).with(window_start_date: Date.current, fresh_balance: true).once
 
     assert_enqueued_jobs 1, only: EntryScheduledSyncJob do
       Entry.where(id: entries.map(&:id)).bulk_update!({ date: new_date })
