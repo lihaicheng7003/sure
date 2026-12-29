@@ -31,6 +31,11 @@ class Transaction < ApplicationRecord
 
   validate :validate_attachments, if: -> { attachments.attached? }
 
+  def purge_attachment(attachment)
+    # Active Storage schedules the dependent blob purge after destroy commits.
+    with_lock { attachments_attachments.find(attachment.id).destroy! }
+  end
+
   accepts_nested_attributes_for :taggings, allow_destroy: true
 
   # A tag can be applied to a transaction only once, but assigning the same
@@ -828,7 +833,17 @@ class Transaction < ApplicationRecord
       entry_attrs[:date] = pending_entry.date if inherit_fields && posted_entry.date != pending_entry.date
       notes = merged_notes(posted_entry.notes, pending_entry.notes)
       entry_attrs[:notes] = notes if notes != posted_entry.notes
+
+      # The merge already holds full write access. Carry only a deliberate
+      # exclusion, respecting a booking the user explicitly included again.
+      exclude_posted = pending_entry.user_excluded? && !posted_entry.locked?(:excluded)
+      if exclude_posted
+        entry_attrs[:excluded] = true
+        entry_attrs[:locked_attributes] = posted_entry.locked_attributes.merge("excluded" => Time.current)
+      end
+
       posted_entry.update!(entry_attrs) if entry_attrs.any?
+      posted_entry.mark_user_excluded! if exclude_posted
       posted_entry.mark_user_modified!
       pending_entry.destroy!
     end

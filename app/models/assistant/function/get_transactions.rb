@@ -34,90 +34,90 @@ class Assistant::Function::GetTransactions < Assistant::Function
         page: {
           type: "integer",
           minimum: 1,
-          description: "Page number (defaults to 1)"
+          description: "Page number, default 1"
         },
         page_size: {
           type: "integer",
           minimum: 1,
           maximum: MAX_PAGE_SIZE,
-          description: "Results per page (defaults to #{self.class.default_page_size}); use small values to save tokens"
+          description: "Rows per page, default #{self.class.default_page_size}. Keep small."
         },
         order: {
           type: "string",
           enum: [ "asc", "desc" ],
-          description: "Sort direction (defaults to desc)"
+          description: "Default desc"
         },
         sort_by: {
           type: "string",
           enum: [ "date", "amount" ],
-          description: "Date (default) or absolute amount in the family currency at the entry date"
+          description: "Date (default) or absolute amount"
         },
         search: {
           type: "string",
-          description: "Search for transactions by name"
+          description: "Transaction name"
         },
         amount: {
           type: "string",
-          description: "Unsigned threshold in the family currency, converted at the transaction date. Use with amount_operator."
+          description: "Unsigned family-currency threshold. Requires amount_operator."
         },
         amount_operator: {
           type: "string",
-          description: "Operator for amount (must be used with amount)",
+          description: "Requires amount",
           enum: [ "equal", "less", "greater" ]
         },
         start_date: {
           type: "string",
-          description: "Start date for transactions in YYYY-MM-DD format"
+          description: "From YYYY-MM-DD"
         },
         end_date: {
           type: "string",
-          description: "End date for transactions in YYYY-MM-DD format"
+          description: "Through YYYY-MM-DD"
         },
         types: {
           type: "array",
-          description: "Filter by kind; [\"income\", \"expense\"] excludes transfers between the user's own accounts",
+          description: "Income and expense together exclude transfers",
           items: { enum: [ "income", "expense", "transfer" ] },
           minItems: 1,
           uniqueItems: true
         },
         statuses: {
           type: "array",
-          description: "Filter by status",
+          description: "Transaction status",
           items: { enum: [ "pending", "confirmed" ] },
           minItems: 1,
           uniqueItems: true
         },
         account_ids: {
           type: "array",
-          description: "Filter by account UUIDs as returned by get_accounts",
+          description: "UUIDs from get_accounts",
           items: { type: "string" },
           minItems: 1,
           uniqueItems: true
         },
         accounts: {
           type: "array",
-          description: "Filter by exact account names as returned by get_accounts",
+          description: "Exact names from get_accounts",
           items: { type: "string" },
           minItems: 1,
           uniqueItems: true
         },
         categories: {
           type: "array",
-          description: "Filter by exact category names as returned by get_categories (\"Uncategorized\" is accepted)",
+          description: "Exact names from get_categories or Uncategorized",
           items: { type: "string" },
           minItems: 1,
           uniqueItems: true
         },
         merchants: {
           type: "array",
-          description: "Filter by exact merchant names as returned by get_merchants",
+          description: "Exact names from get_merchants",
           items: { type: "string" },
           minItems: 1,
           uniqueItems: true
         },
         tags: {
           type: "array",
-          description: "Filter by exact tag names as returned by get_tags",
+          description: "Exact names from get_tags",
           items: { type: "string" },
           minItems: 1,
           uniqueItems: true
@@ -134,6 +134,7 @@ class Assistant::Function::GetTransactions < Assistant::Function
 
     search_params = params.except("order", "page", "page_size", "sort_by")
     search_params["status"] = search_params.delete("statuses") if search_params.key?("statuses")
+    %w[start_date end_date].each { |key| search_params[key] = iso_date(key, search_params[key]) if search_params[key].present? }
 
     # The categories filter now matches Category::UNCATEGORIZED_FILTER_VALUE, a stable
     # sentinel, rather than the localized display name. params_schema still documents
@@ -230,11 +231,26 @@ class Assistant::Function::GetTransactions < Assistant::Function
     }
     result[:amount_sort_currency] = family.currency if by_amount
     missing = search.unconverted_currencies
-    result[:unconverted_currencies] = missing if missing.any?
-    result
+    return result if missing.empty?
+
+    # A converted threshold may omit a currency before the totals are
+    # calculated. Use the same rate lookup to distinguish the two warnings.
+    result[:unconverted_currencies] = missing
+    result.merge(left_out_currencies(missing & search.totaled_currencies))
   end
 
   private
+    # Checked here so a date that does not exist is an argument the model is
+    # told to correct. Left to the query, Postgres refuses it, which reads as
+    # an unexpected failure and aborts any transaction the call runs in.
+    # ArgumentError, not only Date::Error: the parser raises it for a string
+    # past its length limit.
+    def iso_date(key, value)
+      Date.iso8601(value.to_s).iso8601
+    rescue ArgumentError
+      raise ArgumentError, "#{key} is not a valid YYYY-MM-DD date: #{value.to_s.truncate(40)}"
+    end
+
     # Raw bank labels ("CB 02/09 CARREFOUR MARKET") are what most rows carry
     # when no merchant was ever detected, and they defeat both grouping and
     # categorization. The cleaned form is emitted only when it actually differs,

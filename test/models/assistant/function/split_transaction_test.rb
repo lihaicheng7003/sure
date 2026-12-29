@@ -326,4 +326,46 @@ class Assistant::Function::SplitTransactionTest < ActiveSupport::TestCase
     assert_equal "split_part_transferred", result[:error]
     assert_equal %w[A B], @entry.reload.child_entries.order(:name).pluck(:name)
   end
+
+  test "assigns optional notes to split parts and returns them" do
+    result = reviewed_call(
+      "id" => @transaction.id,
+      "splits" => [
+        { "name" => "My rent", "amount" => "295", "notes" => "April share" },
+        { "name" => "Flatmate's rent", "amount" => "295" }
+      ]
+    )
+
+    assert_equal true, result[:success], result[:message]
+    assert_equal [ "April share", nil ], result[:transaction][:children].map { |c| c[:notes] }
+    assert_equal [ "April share", nil ], @entry.reload.child_entries.order(:created_at).pluck(:notes)
+  end
+
+  test "review shows escaped notes and only a change of notes replaces the parts" do
+    args = { "id" => @transaction.id, "replace_existing" => true,
+      "splits" => [ { "amount" => "290", "notes" => "Gym\nApril" }, { "amount" => "300" } ] }
+    preview = @function.call(args.merge("confirmed" => false))
+    assert_includes preview.fetch(:review), 'Notes "Gym\nApril"'
+    first = reviewed_call(args)
+    assert first[:success]
+    retry_result = reviewed_call(args)
+    assert retry_result[:duplicate]
+    assert_equal first[:transaction], retry_result[:transaction]
+
+    args["splits"].first["notes"] = "May"
+    changed = reviewed_call(args)
+    assert changed[:success]
+    assert_not changed[:duplicate]
+    assert_equal "May", @entry.reload.child_entries.find_by!(amount: 290).notes
+  end
+
+  test "rejects non-string notes" do
+    result = @function.call(
+      "id" => @transaction.id,
+      "splits" => [ { "amount" => "295", "notes" => 123 }, { "amount" => "295" } ]
+    )
+
+    assert_equal "invalid_notes", result[:error]
+    assert_not @entry.reload.split_parent?
+  end
 end

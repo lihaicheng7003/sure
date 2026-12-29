@@ -156,7 +156,7 @@ At the time of writing, `tools/list` includes:
 | `create_tag` / `update_tag` | Manage tags |
 | `create_category` / `update_category` / `delete_category` | Manage categories: create, rename, recolor, move between parents, and delete (optionally moving transactions to a replacement) |
 | `create_transaction` | Create one confirmed income or expense transaction in a writable account; retries are idempotent |
-| `update_transaction` | Edit a transaction's metadata (name, notes, category, merchant, tags, investment activity label, one-time status) after explicit confirmation (`confirmed: true`) |
+| `update_transaction` | Edit a transaction's name, date, amount, direction, notes, category, merchant, tags, investment activity label or one-time status after explicit confirmation (`confirmed: true`). Split and transfer amounts and dates are protected. |
 | `delete_transaction` | Permanently delete a transaction and its split parts with a [review token](#review-a-split-or-deletion). |
 | `split_transaction` / `unsplit_transaction` | Use a [review token](#review-a-split-or-deletion) to create, replace or remove parts. Each part can have its own amount, category, merchant, tags and reporting preference. |
 | `get_transfer_match_candidates` | A transaction's current transfer (including a pending auto-match) or the transactions it could be matched with, as in the "Match transfer" dialog |
@@ -189,7 +189,7 @@ permissions enforced in the web UI.
 | `list_account_statements` | List vault documents with their SHA-256, period, linked account and review status |
 | `get_account_statement` | One statement's details and its reconciliation checks against the ledger — present only once someone has entered the statement's opening/closing balances in the web UI, since nothing extracts them from the document. Does not return the file: stored documents are served only to a signed-in browser session |
 | `get_statement_coverage` | Month-by-month statement coverage for an account: `covered`, `missing`, `mismatched`, `ambiguous`, `duplicate`, `not_expected`, each with a reconciliation status |
-| `record_valuation` | Record an account's value on a date, with a required source citation |
+| `record_valuation` | Record an account's value on a date, with a required source citation. `replace_notes` replaces an outdated citation, but only if the notes still match what the caller read |
 | `get_valuations` | List recorded valuations newest first, including the citation stored in each entry's notes; the read pair for `record_valuation` |
 | `get_insights` | Read the proactive insights feed (spending anomalies, cash-flow warnings, subscription audits and more) without marking anything read |
 | `get_bills` | List bills, subscriptions and other recurring obligations with each one's current payment state |

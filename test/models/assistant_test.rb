@@ -327,6 +327,10 @@ class AssistantTest < ActiveSupport::TestCase
 
   test "a small model can execute three parallel tool selections over successive requests" do
     with_env_overrides("LLM_CONTEXT_WINDOW" => "2048", "LLM_MAX_RESPONSE_TOKENS" => "512") do
+      account = @chat.user.family.accounts.create!(name: "Portfolio", balance: 4000, currency: "USD", accountable: Investment.new, owner: @chat.user)
+      security = Security.create!(ticker: "FUND", name: "Monthly fund")
+      account.holdings.create!(security: security, date: Date.current, qty: 40, price: 100, amount: 4000, currency: "USD")
+
       source = @chat.messages.create!(type: "UserMessage", content: "评估投资组合", ai_model: "deepseek")
       pending = @chat.messages.find_by!(reply_to_id: source.id)
       assistant = Assistant::Builtin.for_chat(@chat)
@@ -352,6 +356,8 @@ class AssistantTest < ActiveSupport::TestCase
       assert_equal "组合评估完成。", pending.content
       offered = requests.map { |request| request[:tools].map { |tool| tool.dig(:function, :name) } }
       assert_equal [ "select_tool" ], offered.first
+      holdings = requests[2][:messages].find { |message| message[:tool_call_id] == "read0" }
+      assert_includes JSON.parse(holdings.fetch(:content)).fetch("holdings").pluck("ticker"), "FUND"
       assert_operator offered[1].size, :<, names.size
       names.each_with_index { |name, i| assert_includes offered[i + 1], name }
       results = requests.last[:messages].select { |message| message[:role] == "tool" }

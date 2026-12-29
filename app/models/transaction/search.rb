@@ -308,28 +308,12 @@ class Transaction::Search
       # Bump the key when Totals changes shape. Marshal cannot load cached
       # instances of a Data class with a different set of fields.
       Rails.cache.fetch("transaction_search_totals/v5/#{ExchangeRate::CONVERSION_CACHE_VERSION}/#{cache_key_base}") do
-        scope = transactions_scope
-        excluded_scheduled_count = 0
-
-        # Exclude scheduled (future-dated) entries from totals by default -- they
-        # haven't happened yet, so they shouldn't count toward this period's
-        # income/expenses (see Entry#scheduled?). An explicit end_date filter, or
-        # a start_date after today, is a deliberate request to look ahead (e.g.
-        # "next 30 days", "everything from next month"), so it's left untouched
-        # in that case.
-        #
-        # The list still shows them, so count how many were left out -- the
-        # summary uses it to say how many of the listed rows are scheduled.
-        # (Tax-advantaged accounts, filtered below, also stay out of the
-        # money figures; this count deliberately ignores that.)
-        unless look_ahead?
-          excluded_scheduled_count = scope.where("entries.date > ?", Date.current).count
-          scope = scope.where("entries.date <= ?", Date.current)
-        end
-
-        tax_advantaged_ids = family.tax_advantaged_account_ids
-        scope = scope.where.not(accounts: { id: tax_advantaged_ids }) if tax_advantaged_ids.present?
-        result = amount_totals_scope(scope).take
+        # The list still shows scheduled entries, so count how many the totals
+        # left out -- the summary uses it to say how many of the listed rows
+        # are scheduled. (Tax-advantaged accounts also stay out of the money
+        # figures; this count deliberately ignores that.)
+        excluded_scheduled_count = look_ahead? ? 0 : transactions_scope.where("entries.date > ?", Date.current).count
+        result = amount_totals_scope(totals_scope).take
         Totals.from_row(result, family.currency, count: result&.transactions_count.to_i, scheduled: excluded_scheduled_count)
       end
     end
@@ -346,6 +330,16 @@ class Transaction::Search
     amount_totals_scope(posted_transactions_on(dates))
       .select("entries.date AS posted_on", count_only.as("count_only"), "ARRAY_AGG(DISTINCT entries.currency) AS currencies")
       .group("entries.date", "count_only")
+  end
+
+  # Currencies of the rows the income and expense sums cover, with or without a
+  # rate. Transfers are listed, but add to neither sum.
+  def totaled_currencies
+    scope = totals_scope
+    scope = scope.where(entries: { excluded: false }) unless @include_excluded_amounts
+    scope.where.not(kind: Transaction::TRANSFER_KINDS)
+      .where.not(entries: { amount: 0 })
+      .distinct.pluck("entries.currency")
   end
 
   # Generate cache key based on search filters and family state
@@ -406,6 +400,23 @@ class Transaction::Search
 
     def family_amount_sql
       Arel.sql(ActiveRecord::Base.sanitize_sql_array([ FAMILY_AMOUNT_SQL, { family_currency: family.currency } ]))
+    end
+
+    # The listed rows `totals` covers.
+    #
+    # Scheduled (future-dated) entries stay out by default -- they haven't
+    # happened yet, so they shouldn't count toward this period's income/expenses
+    # (see Entry#scheduled?). An explicit end_date filter, or a start_date after
+    # today, is a deliberate request to look ahead (e.g. "next 30 days",
+    # "everything from next month"), so they stay in then. Tax-advantaged
+    # accounts always stay out.
+    def totals_scope
+      scope = transactions_scope
+      scope = scope.where("entries.date <= ?", Date.current) unless look_ahead?
+
+      tax_advantaged_ids = family.tax_advantaged_account_ids
+      scope = scope.where.not(accounts: { id: tax_advantaged_ids }) if tax_advantaged_ids.present?
+      scope
     end
 
     # The budget's rows depend on the viewer: two members can see the same

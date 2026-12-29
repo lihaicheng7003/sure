@@ -64,6 +64,26 @@ class Provider::Openai::ChatBudgetTest < ActiveSupport::TestCase
     assert_equal "$8,000", page["total_value"]
   end
 
+  test "shortening financial results preserves all currencies omitted from totals and history" do
+    warnings = {
+      unconverted_currencies: %w[EUR GBP JPY],
+      missing_exchange_rates: { currencies: %w[EUR GBP], note: "Totals are incomplete." },
+      history_missing_exchange_rates: { currencies: %w[EUR JPY], note: "History is incomplete." }
+    }
+    payload = warnings.merge(transactions: [ { name: "Large" * 500 } ], total_expenses: "$1.00")
+    turn = [
+      { role: "user", content: "Summary" },
+      { role: "assistant", tool_calls: [ { id: "read" } ] },
+      { role: "tool", tool_call_id: "read", content: payload.to_json }
+    ]
+
+    fitted, = Provider::Openai::ChatBudget.new(250).fit(turn, [], [], nil)
+    result = JSON.parse(fitted.last.fetch(:content))
+    assert_equal warnings.as_json, result.slice(*warnings.keys.map(&:to_s))
+    assert_equal({ "transactions" => 1 }, result["omitted_items"])
+    assert_equal "$1.00", result["total_expenses"]
+  end
+
   test "positions with forty acquisition lots retain their value and a useful page" do
     lots = 40.times.map { |i| { "quantity" => 1, "unit_cost" => 100, "acquired_on" => i.days.ago.to_date.iso8601 } }
     position = { "ticker" => "FUND", "quantity" => 40, "amount" => 4000, "currency" => "USD", "portfolio_weight" => 100, "lots" => lots }

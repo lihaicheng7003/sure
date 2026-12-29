@@ -126,6 +126,10 @@ class Provider::Openai::ChatBudget
     end
 
     class ToolOutput
+      # Missing rates qualify a total even when none of the affected rows
+      # fit on the current page. Keep their currency lists intact.
+      RATE_WARNINGS = %w[unconverted_currencies missing_exchange_rates history_missing_exchange_rates].freeze
+
       def initialize(content, name)
         @content = content
         data = parse(content)
@@ -163,7 +167,9 @@ class Provider::Openai::ChatBudget
 
         def find_collections(hash, path = [])
           hash.each do |key, value|
-            if value.is_a?(Array) && value.any? && key != "unconverted_currencies"
+            next if RATE_WARNINGS.include?(key)
+
+            if value.is_a?(Array) && value.any?
               @collections[path + [ key ]] = value
             elsif value.is_a?(Hash)
               find_collections(value, path + [ key ])
@@ -174,7 +180,7 @@ class Provider::Openai::ChatBudget
         def shortened(count, compact_rows: false)
           return @receipt.compact.to_json if @receipt
           if @collections.empty?
-            status = @data.is_a?(Hash) ? @data.slice("success", "error") : {}
+            status = @data.is_a?(Hash) ? @data.slice("success", "error", *RATE_WARNINGS) : {}
             return status.merge("truncated" => true, "hint" => "Use narrower filters or a smaller page.").to_json
           end
 

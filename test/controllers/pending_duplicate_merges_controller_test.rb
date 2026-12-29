@@ -250,6 +250,23 @@ class PendingDuplicateMergesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Invalid transaction selected for merge", flash[:alert]
   end
 
+  test "an annotate-only member cannot consume an excluded pending transaction" do
+    account_shares(:depository_shared_with_member).update!(permission: "read_write")
+    sign_in users(:family_member)
+    pending_transaction = create_pending_transaction(amount: -50, account: @account)
+    pending_transaction.update!(excluded: true)
+    pending_transaction.lock_saved_attributes!
+    posted_transaction = create_transaction(amount: -50, account: @account)
+
+    post transaction_pending_duplicate_merges_path(pending_transaction), params: {
+      pending_duplicate_merges: { posted_entry_id: posted_transaction.id }
+    }
+
+    assert_equal I18n.t("accounts.not_authorized"), flash[:alert]
+    assert pending_transaction.reload.user_excluded?
+    assert_not posted_transaction.reload.excluded?
+  end
+
   private
 
     def create_pending_transaction(attributes = {})

@@ -37,7 +37,7 @@ class LedgerRemovalsSystemTest < ApplicationSystemTestCase
   test "a reviewed fee can be removed without unlinking the payment" do
     sign_in users(:family_admin)
     visit transactions_url
-    find("##{dom_id(@debit)} a[data-clickable-row-target=link][href='#{transfer_path(@pair)}']").click
+    open_debit_drawer(transfer_path(@pair))
     within "#drawer" do
       find("form:has(input[name=destination_fee_token]) button[type=submit]").click
     end
@@ -67,8 +67,14 @@ class LedgerRemovalsSystemTest < ApplicationSystemTestCase
   end
 
   private
+    def open_debit_drawer(path)
+      link = find("##{dom_id(@debit)} a[data-clickable-row-target=link]")
+      assert_equal path, URI(link[:href]).path
+      link.click
+    end
+
     def open_delete_dialog(path)
-      find("##{dom_id(@debit)} a[data-clickable-row-target=link][href='#{path}']").click
+      open_debit_drawer(path)
       within "#drawer" do
         find(:xpath, ".//*[normalize-space(text())='Settings']", match: :first).click
         find("form[action='#{path}']:has(input[value=delete]) button[type=submit]").click

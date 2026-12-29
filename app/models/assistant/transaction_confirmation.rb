@@ -115,7 +115,7 @@ module Assistant::TransactionConfirmation
     def confirmation_review
       I18n.with_locale(user.locale.presence || I18n.default_locale) do
         lines = yield.map do |key, value|
-          value = I18n.t("transactions.categorizes.show.type_#{value}") if key == :nature
+          value = I18n.t("transactions.categorizes.show.type_#{value}") if key == :nature || key == :new_nature
           value = I18n.t("chat.transaction_confirmation.cleared") if value.nil? || value == []
           # Keep multiline notes inside the literal Markdown block.
           display = value.is_a?(Array) ? JSON.generate(value) : value.to_s.gsub(/\R/, "\n      ")

@@ -56,7 +56,8 @@ class DS::Pill < DesignSystemComponent
   # - `truncate: true` lets the pill shrink inside a `min-w-0` parent and
   #   ellipsize its label instead of overflowing (dense table cells like the
   #   transaction row's category column). Default pills stay `shrink-0`.
-  # - `wrap: true` keeps the full label readable in narrow containers.
+  # - `wrap: true` lets the pill shrink the same way but breaks its label onto
+  #   more lines, for lists where the end of the label matters.
   # - `label_testid:` stamps `data-testid` on the label span for system /
   #   controller tests that need to target the text node.
   # - `icon_size:` passes through to the icon helper (default "xs"; the
@@ -168,8 +169,11 @@ class DS::Pill < DesignSystemComponent
   def container_classes
     base = [
       "inline-flex items-center align-middle font-medium",
+      # Truncating and wrapping pills must be allowed to shrink (and let the
+      # label span handle the rest); everything else keeps its intrinsic width.
       truncate || wrap ? "max-w-full min-w-0" : "whitespace-nowrap shrink-0",
-      wrap ? "border leading-tight" : "border leading-none"
+      "border",
+      wrap ? "leading-tight" : "leading-none"
     ]
     base << "font-mono" if mono
 

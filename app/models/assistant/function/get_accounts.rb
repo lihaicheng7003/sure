@@ -6,33 +6,25 @@ class Assistant::Function::GetAccounts < Assistant::Function
 
     def description
       <<~INSTRUCTIONS
-        Use this to see what accounts the user has along with their current balances.
+        List current balances and IDs for account_ids filters. Request
+        include_balance_series only for history. Missing terms mean unknown.
 
-        Returns account ids. Use them for account_ids filters in other tools.
+        Loans: interest_rate applies on as_of_date. base_interest_rate is the
+        original rate when different. Fixed monthly_payment is contractual,
+        even after maturity. Variable monthly_payment is the next installment
+        with recorded changes through its due date, absent after maturity.
 
-        Loan and credit card accounts also carry a `terms` object with the
-        borrowing terms the user recorded (rate, term, monthly payment, APR,
-        minimum payment). A key is absent when the user never entered it, so
-        treat a missing key as unknown rather than as zero.
+        Cards: `apr` is the APR in force on `as_of_date`. `after_intro_apr`
+        applies from `intro_apr_expires_on`. Use credit_limit for the limit.
+        Confirm available_credit with the user since it may mean the limit
+        or the unused amount.
 
-        A loan's `interest_rate` is the rate in force on `as_of_date`. When a
-        variable-rate loan's recorded rate changes have moved it,
-        `base_interest_rate` is the rate the loan started at.
-
-        For a fixed-rate loan, `monthly_payment` is the contracted repayment,
-        still reported after the term has ended. For a variable-rate loan it is
-        the next scheduled repayment on or after `as_of_date`, already sized at
-        every change recorded to take effect by that payment, so it can reflect
-        a change `interest_rate` does not show yet. It is absent once every
-        scheduled payment is past. A change the user has not recorded is not
-        reflected in either field.
-
-        Note on `terms.available_credit`: providers disagree on its meaning
-        (some report the credit limit, others the remaining credit), so confirm
-        with the user before reasoning about headroom on a linked card.
-
-        Pass include_balance_series: true only when the user asks about balance
-        history; the series is omitted by default to keep responses small.
+        minimum_payment is a stored fixed or Plaid minimum. For percentage
+        cards, last_statement_minimum is the last statement's percentage
+        minimum subject to minimum_payment_floor, or Plaid's figure if
+        reported for that statement. It is capped at a known balance and
+        says nothing about payment status. It may be absent when nothing was
+        owed, the balance is unknown or the percentage and floor are zero.
       INSTRUCTIONS
     end
   end
@@ -109,7 +101,7 @@ class Assistant::Function::GetAccounts < Assistant::Function
     def account_terms(account, as_of_date)
       case account.accountable
       when Loan then loan_terms(account.accountable, as_of_date)
-      when CreditCard then credit_card_terms(account.accountable)
+      when CreditCard then credit_card_terms(account.accountable, as_of_date)
       end
     end
 
@@ -148,14 +140,28 @@ class Assistant::Function::GetAccounts < Assistant::Function
       loan.amortization_schedule&.payment_in_force(as_of_date)
     end
 
-    def credit_card_terms(credit_card)
+    def credit_card_terms(credit_card, as_of_date)
       {
-        apr: credit_card.apr,
+        apr: credit_card.effective_apr(on: as_of_date),
+        after_intro_apr: credit_card.after_intro_apr,
+        intro_apr_expires_on: credit_card.intro_apr_expires_on,
         minimum_payment: credit_card.minimum_payment,
+        last_statement_minimum: last_statement_minimum(credit_card),
+        minimum_payment_percent: credit_card.minimum_payment_percent,
+        minimum_payment_floor: credit_card.minimum_payment_floor,
         annual_fee: credit_card.annual_fee,
         available_credit: credit_card.available_credit,
+        credit_limit: credit_card.credit_limit,
         expiration_date: credit_card.expiration_date
       }.compact
+    end
+
+    # With a percentage minimum, the minimum due on the last statement, the
+    # figure the card's Overview quotes.
+    def last_statement_minimum(credit_card)
+      return nil if credit_card.minimum_payment_percent.nil?
+
+      credit_card.minimum_payment_for(credit_card.last_statement_balance_money)&.amount
     end
 
     def historical_balances(account, period)

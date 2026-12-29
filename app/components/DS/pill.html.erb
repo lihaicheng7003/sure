@@ -16,7 +16,7 @@
             style="width: <%= dot_size_px %>px; height: <%= dot_size_px %>px; background-color: <%= dot_color %>;"></span>
     <% end %>
     <% if truncate || wrap || label_testid %>
-      <%= tag.span label, class: class_names("min-w-0 truncate" => truncate && !wrap, "min-w-0 whitespace-normal wrap-anywhere" => wrap), data: (label_testid ? { testid: label_testid } : nil) %>
+      <%= tag.span label, class: class_names("min-w-0 truncate" => truncate && !wrap, "min-w-0 text-left whitespace-normal wrap-break-word" => wrap).presence, data: (label_testid ? { testid: label_testid } : nil) %>
     <% else %>
       <%= label %>
     <% end %>

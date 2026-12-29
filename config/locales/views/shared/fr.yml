@@ -8,6 +8,14 @@ fr:
       today: "Aujourd’hui"
       no_bills_today: "Aucune facture n’est due aujourd’hui."
       no_posted_transactions: "Aucune transaction comptabilisée ne correspond aux filtres pour ce jour."
+    pagination:
+      per_page: "Lignes par page"
+    holding_value:
+      unvalued_positions:
+        other: "%{count} positions sans taux de change"
+        one: "%{count} position sans taux de change"
+      unavailable: "—"
+      no_exchange_rate: "aucun taux de change"
     dot_separator: "·"
     cancel: Annuler
     confirm_modal:

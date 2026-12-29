@@ -59,10 +59,12 @@ class Assistant::Function::GetHoldings < Assistant::Function
 
     rates = ExchangeRate.rates_for(holdings.map(&:currency), to: family.currency, date: Date.current)
     family_amounts = holdings.index_with do |holding|
+      next 0.to_d if holding.amount.zero?
+
       rate = rates[holding.currency]
       holding.amount * rate if rate
     end
-    unconverted_currencies = holdings.map(&:currency).uniq.sort - rates.keys
+    unconverted_currencies = holdings.filter_map { |holding| holding.currency unless family_amounts[holding] }.uniq.sort
     total_value = family_amounts.values.compact.sum
 
     ordered_holdings = holdings.sort_by do |holding|
@@ -108,7 +110,7 @@ class Assistant::Function::GetHoldings < Assistant::Function
       family_currency: family.currency,
       total_value_complete: unconverted_currencies.empty?,
       unconverted_currencies: unconverted_currencies
-    }
+    }.merge(left_out_currencies(unconverted_currencies))
   end
 
   private

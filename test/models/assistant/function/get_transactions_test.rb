@@ -22,6 +22,34 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_equal @transaction.entry.notes, transaction[:notes]
   end
 
+  test "a date that does not exist or is not ISO is refused by name before the search runs" do
+    Transaction::Search.expects(:new).never
+
+    { "start_date" => "2026-02-30", "end_date" => "last month" }.each do |key, value|
+      error = assert_raises(ArgumentError) { @function.call(key => value) }
+      assert_equal "#{key} is not a valid YYYY-MM-DD date: #{value}", error.message
+    end
+  end
+
+  test "a date longer than the parser accepts is refused by name too" do
+    value = "2" * 129
+
+    %w[start_date end_date].each do |key|
+      error = assert_raises(ArgumentError) { @function.call(key => value) }
+      assert_equal "#{key} is not a valid YYYY-MM-DD date: #{value.truncate(40)}", error.message
+    end
+  end
+
+  test "filters by start and end date, and ignores blank ones" do
+    @transaction.entry.update!(name: "Dated purchase 7731", date: Date.new(2026, 3, 15))
+    count = ->(dates) { @function.call({ "search" => "Dated purchase 7731" }.merge(dates))[:total_results] }
+
+    assert_equal 1, count.call("start_date" => "2026-03-15", "end_date" => "2026-03-15")
+    assert_equal 0, count.call("start_date" => "2026-03-16")
+    assert_equal 0, count.call("end_date" => "2026-03-14")
+    assert_equal 1, count.call("start_date" => "", "end_date" => nil)
+  end
+
   test "total_income includes the displayed transaction even when excluded from reports" do
     excluded = Entry.create!(
       account: accounts(:depository),
@@ -154,10 +182,31 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
     assert_equal "$70.00", first[:total_income]
     assert_equal "USD", first[:amount_sort_currency]
     assert_equal [ "INR" ], first[:unconverted_currencies]
+    assert_equal [ "INR" ], first.dig(:missing_exchange_rates, :currencies)
     assert_equal [ "Yen refund", "Yen purchase", "Dollar purchase", "Small unpriced purchase", "Unpriced purchase" ],
       @function.call(filter.merge("order" => "asc"))[:transactions].pluck(:name)
     assert_equal "Unpriced purchase", @function.call(filter.merge("page_size" => 1, "page" => 4))[:transactions].sole[:name]
     assert_not @function.call(filter.merge("account_ids" => [ accounts_by_currency["USD"].id ])).key?(:unconverted_currencies)
+  end
+
+  test "amount pages partition same-day ties in both directions" do
+    entries = 9.times.map do |i|
+      Entry.create!(
+        account: accounts(:depository), name: "Tied receipt #{i}", date: Date.current,
+        amount: i.even? ? 25 : -25, currency: "USD", entryable: Transaction.new
+      )
+    end
+    expected = entries.sort_by(&:id).reverse.map(&:entryable_id)
+
+    %w[asc desc].each do |direction|
+      params = { "sort_by" => "amount", "order" => direction, "search" => "Tied receipt" }
+      ids = (1..5).flat_map do |page|
+        result = @function.call(params.merge("page" => page, "page_size" => 2))
+        assert_equal entries.size, result[:total_results]
+        result[:transactions].pluck(:id)
+      end
+      assert_equal expected, ids
+    end
   end
 
   # The schema sets additionalProperties: false; a non-strict provider can still
@@ -203,6 +252,7 @@ class Assistant::Function::GetTransactionsTest < ActiveSupport::TestCase
         assert_equal 2, page[:total_results]
         assert_equal "$1,600.00", page[:total_expenses]
         assert_equal [ "INR" ], page[:unconverted_currencies]
+        assert_not page.key?(:missing_exchange_rates)
       end
     end
     assert_equal "JPY", @function.call(filter.merge("amount_operator" => "less"))[:transactions].sole[:currency]

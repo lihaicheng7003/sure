@@ -61,7 +61,7 @@ module Assistant::Function::LedgerReview
       confirmation = ledger_confirmation(params, operation, entry, digest) do
         details = target.dup
         details[:removed_parts] = split_review_lines(previous) if previous.any?
-        details[:new_parts] = split_review_lines(proposed) if proposed
+        details[:new_parts] = split_review_lines(proposed, show_notes: true) if proposed
         notes_count = children.count { |record| record.entry.notes.present? }
         removed_ids = children.map(&:id).to_set
         attachment_count = attachments.count { |record_id, _, _| removed_ids.include?(record_id) }

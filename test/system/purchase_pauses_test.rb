@@ -9,6 +9,7 @@ class PurchasePausesTest < ApplicationSystemTestCase
 
     travel_to(4.days.ago) do
       sign_in user
+      visit root_path
       first("button[data-privacy-mode-target='toggle']", visible: true).click
       assert_selector "html.privacy-mode", visible: :all
       click_link "我想买"

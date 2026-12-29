@@ -5,6 +5,7 @@
 # See the ActiveSupport::ParameterFilter documentation for supported notations and behaviors.
 Rails.application.config.filter_parameters += [
   :purchase_pause,
+  /\Aattachments?\z/i,
   :endpoint, :p256dh, /\Aauth\z/i,
   :passw, :email, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :openai_access_token,
   :client_id, :application_id, :consumer_key, :snaptrade_user_id, :snaptrade_user_secret,

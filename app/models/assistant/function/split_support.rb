@@ -50,7 +50,7 @@ module Assistant::Function::SplitSupport
 
       stored = previous.map do |part|
         {
-          name: part[:name], excluded: part[:excluded],
+          name: part[:name], notes: part[:notes], excluded: part[:excluded],
           amount: part[:classification] == "income" ? -part[:amount].to_d : part[:amount].to_d,
           category_id: part.dig(:category, :id), merchant_id: part.dig(:merchant, :id),
           tag_ids: part[:tags].pluck(:id).sort
@@ -69,18 +69,21 @@ module Assistant::Function::SplitSupport
       tags = family.tags.where(id: splits.pluck(:tag_ids).flatten).pluck(:id, :name).to_h
       splits.map do |part|
         {
-          name: part[:name], amount: part[:amount].abs.to_s("F"), excluded: part[:excluded],
+          name: part[:name], notes: part[:notes], amount: part[:amount].abs.to_s("F"), excluded: part[:excluded],
           category: categories[part[:category_id]], merchant: merchants[part[:merchant_id] || transaction.merchant_id],
           tags: tags.values_at(*part[:tag_ids])
         }.compact
       end
     end
 
-    def split_review_lines(parts)
+    def split_review_lines(parts, show_notes: false)
       parts.map.with_index(1) do |part, index|
         fields = [ "#{index}. #{JSON.generate(part[:name])}", part[:amount] ]
         if part[:classification]
           fields << I18n.t("transactions.categorizes.show.type_#{part[:classification]}")
+        end
+        if show_notes && part[:notes].present?
+          fields << "#{I18n.t("chat.transaction_confirmation.fields.notes")} #{JSON.generate(part[:notes])}"
         end
         %i[category merchant tags].each do |key|
           next if part[key].blank?
@@ -123,6 +126,7 @@ module Assistant::Function::SplitSupport
       {
         id: transaction.id,
         name: entry.name,
+        notes: entry.notes,
         amount: entry.amount.abs.to_s("F"),
         classification: split_classification(entry),
         excluded: entry.excluded,
