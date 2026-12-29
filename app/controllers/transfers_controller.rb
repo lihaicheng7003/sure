@@ -1,5 +1,6 @@
 class TransfersController < ApplicationController
   include StreamExtensions
+  include TransactionRowStreams
 
   # Most rows besides the two legs a rejection redraws in place; past this the
   # page reloads instead, as the stream would carry rows the page may not show.
@@ -131,25 +132,6 @@ class TransfersController < ApplicationController
       return redirect_after_unsaved_update(t(".busy"))
     end
 
-    # Compact-aware row replaces (mirrors TransactionsController#update): a
-    # bare `turbo_stream.replace(entry)` re-renders the full-size row and
-    # would clobber the compact layout (e.g. after editing tags in the
-    # transfer drawer, whose form auto-submits here).
-    @is_compact = Current.user.preview_features_enabled? && Current.user.transactions_compact?
-    is_flat_compact = @is_compact && !Current.user.transactions_group_by_date?
-    assign_compact_row_context
-    @accessible_account_ids ||= Current.user.accessible_accounts.pluck(:id) if @is_compact
-    @transfer_legs = [ @transfer.outflow_transaction.entry, @transfer.inflow_transaction.entry ].map do |entry|
-      entry.reload
-      running_balance = nil
-      hide_balance = true
-      if is_flat_compact
-        running_balance = Account::RunningBalanceCalculator.new([ entry ]).running_balances[entry.id]
-        hide_balance = @view_ctx != "account" || @is_filtered ? true : false
-      end
-      { entry: entry, in_split_group: helpers.in_split_group?(entry, params[:grouped]), running_balance: running_balance, hide_balance: hide_balance, flat: is_flat_compact }
-    end
-
     respond_to do |format|
       format.html { redirect_back_or_to transactions_url, notice: t(".success") }
       format.turbo_stream do
@@ -158,6 +140,10 @@ class TransfersController < ApplicationController
         if transfer_update_params.key?(:investment_contribution) || @transfer.saved_change_to_status?(from: "needs_review") ||
             transfer_update_params.key?(:source_fee_amount) || transfer_update_params.key?(:destination_fee_amount)
           stream_redirect_to(request.referer.presence || transactions_url)
+        else
+          entries = [ @transfer.outflow_transaction.entry, @transfer.inflow_transaction.entry ].each(&:reload)
+          view_ctx, is_filtered = resolve_compact_row_context
+          @transfer_row_streams = transaction_row_streams(entries, view_ctx:, is_filtered:, grouped: params[:grouped])
         end
       end
     end
@@ -308,9 +294,9 @@ class TransfersController < ApplicationController
       respond_to do |format|
         format.html { redirect_back_or_to transactions_url, notice: t(".success") }
         format.turbo_stream do
-          @redrawn_entries = in_place ? redrawn_entries : []
-          if @redrawn_entries.any?
-            render :reject
+          entries = in_place ? redrawn_entries : []
+          if entries.any?
+            render turbo_stream: transaction_row_streams(entries, view_ctx: @view_ctx, is_filtered: fallback_filtered_from_referer)
           else
             stream_redirect_back_or_to(transactions_url, notice: t(".success"))
           end

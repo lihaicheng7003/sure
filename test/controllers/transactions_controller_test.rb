@@ -1061,6 +1061,7 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_no_match(/w-30 shrink-0 justify-end/, turbo_stream_row_html(@entry))
+    assert_includes turbo_stream_row_html(@entry), "pointer-fine:py-1.5"
   end
 
   test "explicit view_ctx params win over referer" do
@@ -1104,6 +1105,16 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_no_match(/w-30 shrink-0 justify-end/, turbo_stream_row_html(@entry),
       "filtered account referer fallback should hide the running balance")
+  end
+
+  test "a malformed filter in the referring page does not break the response to an edit" do
+    patch transaction_url(@entry), params: {
+      entry: { name: "Edited", entryable_attributes: { id: @entry.entryable_id } }
+    }, headers: { "Referer" => "#{account_url(@entry.account)}?q=invalid&q%5Bsearch%5D=coffee" }, as: :turbo_stream
+
+    assert_response :success
+    assert_equal "Edited", @entry.reload.name
+    assert_select "turbo-stream[action=replace][target=?]", dom_id(@entry)
   end
 
   test "show drawer renders explicit view_ctx/is_filtered hidden fields" do

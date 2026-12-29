@@ -1159,6 +1159,56 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     assert_no_match "+/-", response.body
   end
 
+  test "rejecting a match keeps compact account rows and the running balance" do
+    users(:family_admin).update!(preferences: { "preview_features_enabled" => true, "transactions_compact" => true, "transactions_group_by_date" => false })
+    transfer = transfers(:one)
+    entry = transfer.outflow_transaction.entry
+    other = create_transaction(account: entry.account, amount: -transfer.inflow_transaction.entry.amount, date: transfer.inflow_transaction.entry.date)
+
+    patch transfer_url(transfer), params: { transfer: { status: "rejected" } }, as: :turbo_stream,
+      headers: { "Referer" => account_url(entry.account, tab: "activity", q: { search: "", amount_operator: "equal", status: [ "" ] }) }
+
+    assert_response :success
+    [ entry, other ].each do |redrawn|
+      stream = transfer_leg_stream(redrawn)
+      assert stream.at_css("[role='row'][data-controller='clickable-row']")
+      assert stream.at_css("div[role='cell'][class*='shrink-0 justify-end tabular-nums']")
+      assert_equal entry_path(redrawn, view_ctx: "account", is_filtered: false), stream.at_css("a[data-clickable-row-target='link']")["href"]
+    end
+  end
+
+  test "rejecting a match in filtered compact activity keeps the balance column hidden" do
+    users(:family_admin).update!(preferences: { "preview_features_enabled" => true, "transactions_compact" => true, "transactions_group_by_date" => false })
+    transfer = transfers(:one)
+    entry = transfer.outflow_transaction.entry
+
+    patch transfer_url(transfer), params: { transfer: { status: "rejected" } }, as: :turbo_stream,
+      headers: { "Referer" => account_url(entry.account, tab: "activity", q: { search: entry.name }) }
+
+    assert_response :success
+    stream = transfer_leg_stream(entry)
+    assert stream.at_css("[role='row'][data-controller='clickable-row']")
+    assert_nil stream.at_css("div[role='cell'][class*='shrink-0 justify-end tabular-nums']")
+    assert_equal entry_path(entry, view_ctx: "account", is_filtered: true), stream.at_css("a[data-clickable-row-target='link']")["href"]
+  end
+
+  test "one-sided rejection redraws only accessible rows at the compact list density" do
+    users(:family_admin).update!(preferences: { "preview_features_enabled" => true, "transactions_compact" => true, "transactions_group_by_date" => true })
+    transfer = cross_owner_transfer(outflow_account: accounts(:depository), inflow_account: member_loan)
+    entry = transfer.outflow_transaction.entry
+    private_entry = transfer.inflow_transaction.entry
+
+    patch transfer_url(transfer, view_ctx: "account"), params: { transfer: { status: "rejected" } }, as: :turbo_stream,
+      headers: { "Referer" => transactions_url }
+
+    assert_response :success
+    stream = transfer_leg_stream(entry)
+    assert stream.at_css("[role='row'][class*='pointer-fine:py-1.5']")
+    assert_equal entry_path(entry, view_ctx: "global", is_filtered: false), stream.at_css("a[data-clickable-row-target='link']")["href"]
+    assert_nil transfer_leg_stream(private_entry)
+    assert_not_includes response.body, private_entry.account.name
+  end
+
   test "an account page's reject button carries no view of its own" do
     transfer = transfers(:one)
 

@@ -1,5 +1,6 @@
 class TransactionsController < ApplicationController
   include EntryableResource
+  include TransactionRowStreams
   include FilterClearable
 
   before_action :set_entry_for_unlock, only: :unlock
@@ -233,36 +234,11 @@ class TransactionsController < ApplicationController
       respond_to do |format|
         format.html { redirect_back_or_to account_path(@entry.account), notice: t(".updated") }
         format.turbo_stream do
-          in_split_group = helpers.in_split_group?(@entry, params[:grouped])
           # The row draws the "Transfer?" hint, and its cache key records
           # whether it applies, so the hint is worked out as the list does.
           @transfer_hint_transaction_ids = Current.family.transaction_ids_with_transfer_candidates([ @entry.transaction ], user: Current.user)
 
-          # Compact-aware row replace: keep flat/grouped compact avatar-free (only CATEGORY pill recolors)
-          is_compact = Current.user.preview_features_enabled? && Current.user.transactions_compact?
-          is_flat_compact = is_compact && !Current.user.transactions_group_by_date?
-          @accessible_account_ids ||= Current.user.accessible_accounts.pluck(:id) if is_compact
-          assign_compact_row_context
-          view_ctx, is_filtered = @view_ctx, @is_filtered
-          running_balance = nil
-          hide_balance = true
-          if is_flat_compact
-            running_balance = Account::RunningBalanceCalculator.new([ @entry ]).running_balances[@entry.id]
-            hide_balance = view_ctx != "account" || is_filtered ? true : false
-          end
-          entry_row_stream = if is_compact
-            turbo_stream.replace(
-              dom_id(@entry),
-              partial: "transactions/compact_transaction",
-              locals: { entry: @entry, view_ctx: view_ctx || "global", is_filtered: is_filtered, in_split_group: in_split_group, running_balance: running_balance, hide_balance: hide_balance, flat: is_flat_compact }
-            )
-          else
-            turbo_stream.replace(
-              dom_id(@entry),
-              partial: "entries/entry",
-              locals: { entry: @entry, in_split_group: in_split_group }
-            )
-          end
+          view_ctx, is_filtered = resolve_compact_row_context
 
           render turbo_stream: [
             turbo_stream.replace(
@@ -295,7 +271,7 @@ class TransactionsController < ApplicationController
               partial: "transactions/category_provenance",
               locals: { entry: @entry }
             ),
-            entry_row_stream,
+            *transaction_row_streams([ @entry ], view_ctx:, is_filtered:, grouped: params[:grouped]),
             *flash_notification_stream_items
           ].compact
         end

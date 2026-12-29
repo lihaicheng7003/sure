@@ -62,7 +62,15 @@ module StreamExtensions
     end
 
     def fallback_filtered_from_referer
-      !!request.referer&.match?(FILTERED_REFERER_PATTERN)
+      query = URI.parse(request.referer.to_s).query
+      return false if query.blank?
+
+      filters = Rack::Utils.parse_nested_query(query)["q"]
+      return EntrySearch.filters_applied?(filters) if filters.is_a?(Hash)
+
+      query.match?(FILTERED_REFERER_PATTERN)
+    rescue URI::InvalidURIError, Rack::QueryParser::InvalidParameterError, Rack::QueryParser::ParameterTypeError, Rack::QueryParser::QueryLimitError
+      false
     end
 
     def custom_stream_redirect(path, redirect_back: false, notice: nil, alert: nil)

@@ -33,6 +33,17 @@ class EntrySearch
   ABSOLUTE_AMOUNT_SQL = Arel.sql("ABS(entries.amount)").freeze
 
   class << self
+    # The amount operator always submits a default, even for a blank search.
+    # It only filters the feed alongside an amount.
+    def filters_applied?(query)
+      filters = query.to_h.with_indifferent_access
+      filters.any? do |key, value|
+        next false if key == "amount_operator" && filters["amount"].blank?
+
+        value.is_a?(Array) ? value.any?(&:present?) : value.present?
+      end
+    end
+
     # Matches the term literally ("%" and "_" included) in any of `columns`.
     def apply_search_filter(scope, search, columns: SEARCH_COLUMNS)
       return scope if search.blank?

@@ -13,20 +13,12 @@ class UI::Account::ActivityFeed < ApplicationComponent
     @q = q || {}
   end
 
-  # The amount operator select always submits a value ("equal" by default),
-  # even when the user never touched the filters — so on its own it must not
-  # count as an active filter, only as a modifier of an amount value.
   def filtered?
     self.class.filtered?(q)
   end
 
   def self.filtered?(query)
-    filters = query.to_h.with_indifferent_access
-    filters.any? do |key, value|
-      next false if key.to_s == "amount_operator" && filters["amount"].blank?
-
-      value.present? && (value.is_a?(Array) ? value.any?(&:present?) : true)
-    end
+    EntrySearch.filters_applied?(query)
   end
 
   def compact?

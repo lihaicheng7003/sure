@@ -39,6 +39,7 @@ module EntriesHelper
     unless entry.entryable_type == "Valuation"
       locals.merge!(view_ctx: view_ctx, is_filtered: is_filtered, in_split_group: entry.entryable_type == "Transaction" && in_split_group)
     end
+    locals[:density] = :compact if entry.transaction? && view_ctx == "global"
     { partial: partial, locals: locals }
   end
 
