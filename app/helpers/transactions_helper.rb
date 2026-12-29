@@ -11,6 +11,12 @@ module TransactionsHelper
     { view: ("calendar" if @calendar), month: transaction_calendar_month }.compact
   end
 
+  # Keep the placeholder and menu the same size. A trigger at mid-screen
+  # needs room for half its height, the popover gap and the viewport inset.
+  def transaction_filter_menu_size_classes
+    "h-[calc(50dvh_-_--spacing(9))] w-full md:h-80 md:w-135"
+  end
+
   def transaction_filter_form_data(filters)
     {
       controller: "transaction-filters",

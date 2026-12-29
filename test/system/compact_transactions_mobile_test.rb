@@ -284,6 +284,7 @@ class CompactTransactionsMobileTest < ApplicationSystemTestCase
         visit url
         find(selector).click
         assert_selector "[data-DS--popover-target='content']:not(.hidden)"
+        assert_selector "#transaction-filters-menu"
 
         geometry = page.evaluate_script(<<~JS, selector)
           ((selector) => {
@@ -299,8 +300,9 @@ class CompactTransactionsMobileTest < ApplicationSystemTestCase
           })(arguments[0])
         JS
 
-        vertical_gap = [ (geometry["panelTop"] - geometry["buttonBottom"]).abs,
-                         (geometry["buttonTop"] - geometry["panelBottom"]).abs ].min
+        vertical_gap = [ geometry["panelTop"] - geometry["buttonBottom"],
+                         geometry["buttonTop"] - geometry["panelBottom"] ].max
+        assert_operator vertical_gap, :>=, 0, "filter panel should not cover its button"
         assert_operator vertical_gap, :<=, 15, "filter panel should open immediately above or below its button"
         assert_operator geometry["panelLeft"], :>=, -1
         assert_operator geometry["panelRight"], :<=, geometry["viewportWidth"] + 1
